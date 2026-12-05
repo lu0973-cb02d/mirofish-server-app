@@ -602,6 +602,10 @@ class SimulationRunner:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
+            # OASIS 读取粉丝数时默认会在自己的安装目录里建 data/ 文件夹，
+            # 服务器的安装目录只读，会让整个推演退出。改到本次推演的目录。
+            # 不指向某个平台的库：两个平台同进程运行，否则会读到对方的数据。
+            env['OASIS_DB_PATH'] = os.path.join(os.path.abspath(sim_dir), "oasis_default.db")
             
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程
@@ -1564,6 +1568,27 @@ class SimulationRunner:
                         ZepGraphMemoryManager.stop_updater(simulation_id)
                     continue
 
+                if updater is None and state.runner_status in {
+                    RunnerStatus.COMPLETED,
+                    RunnerStatus.STOPPED,
+                }:
+                    # 推演已经结束，只剩采访环境还开着：只关掉这个进程，
+                    # 不改推演结果（以前会改成"正在停止"，进程被一起结束后就卡住了）
+                    if process is not None and process.poll() is None:
+                        cls._terminate_process(process, simulation_id, timeout=5)
+                    cls._mark_env_closed(simulation_id)
+                    cls._processes.pop(simulation_id, None)
+                    cls._action_queues.pop(simulation_id, None)
+                    cls._monitor_threads.pop(simulation_id, None)
+                    for file_map in (cls._stdout_files, cls._stderr_files):
+                        file_handle = file_map.pop(simulation_id, None)
+                        if file_handle:
+                            try:
+                                file_handle.close()
+                            except Exception:
+                                pass
+                    continue
+
                 if updater is not None:
                     cls._graph_memory_enabled[simulation_id] = True
                     if state.runner_status in {
@@ -1626,6 +1651,63 @@ class SimulationRunner:
         else:
             logger.info("模拟进程与图谱写入清理完成")
     
+    @classmethod
+    def _mark_env_closed(cls, simulation_id: str) -> bool:
+        """把仍写着"在运行"的采访环境状态改为已关闭。返回是否改动了。"""
+        path = os.path.join(cls.RUN_STATE_DIR, simulation_id, "env_status.json")
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict) or data.get("status") != "alive":
+            return False
+        data.update(status="stopped", twitter_available=False, reddit_available=False,
+                    timestamp=datetime.now().isoformat())
+        temp = path + ".tmp"
+        try:
+            with open(temp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp, path)
+        except OSError as error:
+            logger.warning("更新采访环境状态失败: simulation_id=%s, error=%s", simulation_id, error)
+            return False
+        return True
+
+    @staticmethod
+    def _pid_runs_simulation(pid: int, simulation_id: str) -> bool:
+        """这个进程号是否仍是该推演的进程（进程号可能已被别的程序复用）。"""
+        try:
+            import psutil
+            process = psutil.Process(pid)
+            command = " ".join(process.cmdline())
+            return process.is_running() and "_simulation.py" in command and simulation_id in command
+        except Exception:
+            return False
+
+    @classmethod
+    def reconcile_stale_environments(cls) -> List[str]:
+        """引擎启动时调用：采访环境状态写着在运行、进程却已经不在了，就标为已关闭。"""
+        fixed: List[str] = []
+        try:
+            names = sorted(os.listdir(cls.RUN_STATE_DIR))
+        except OSError:
+            return fixed
+        for simulation_id in names:
+            path = os.path.join(cls.RUN_STATE_DIR, simulation_id, "env_status.json")
+            if not os.path.isfile(path):
+                continue
+            process = cls._processes.get(simulation_id)
+            if process is not None and process.poll() is None:
+                continue
+            state = cls._load_run_state(simulation_id)
+            pid = state.process_pid if state else None
+            if pid and cls._pid_runs_simulation(pid, simulation_id):
+                continue
+            if cls._mark_env_closed(simulation_id):
+                fixed.append(simulation_id)
+        return fixed
+
     @classmethod
     def register_cleanup(cls):
         """

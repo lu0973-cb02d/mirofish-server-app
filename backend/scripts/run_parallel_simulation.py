@@ -156,6 +156,7 @@ def init_logging_for_simulation(simulation_dir: str):
 
 
 from action_logger import SimulationLogManager, PlatformActionLogger
+from llm_route import route_base_url, switch_model_route
 
 try:
     from camel.models import ModelFactory
@@ -1011,7 +1012,8 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
     else:
         # 使用通用配置
         llm_api_key = os.environ.get("LLM_API_KEY", "")
-        llm_base_url = os.environ.get("LLM_BASE_URL", "")
+        # Studio: the "simulation" order on the local model router
+        llm_base_url = route_base_url("simulation", os.environ.get("LLM_BASE_URL", ""))
         llm_model = os.environ.get("LLM_MODEL_NAME", "")
         config_label = "[通用LLM]"
     
@@ -1095,6 +1097,7 @@ class PlatformSimulation:
     def __init__(self):
         self.env = None
         self.agent_graph = None
+        self.model = None
         self.total_actions = 0
 
 
@@ -1128,6 +1131,7 @@ async def run_twitter_simulation(
     
     # Twitter 使用通用 LLM 配置
     model = create_model(config, use_boost=False)
+    result.model = model
     
     # OASIS Twitter使用CSV格式
     profile_path = os.path.join(simulation_dir, "twitter_profiles.csv")
@@ -1320,6 +1324,7 @@ async def run_reddit_simulation(
     
     # Reddit 使用加速 LLM 配置（如果有的话，否则回退到通用配置）
     model = create_model(config, use_boost=True)
+    result.model = model
     
     profile_path = os.path.join(simulation_dir, "reddit_profiles.json")
     if not os.path.exists(profile_path):
@@ -1599,6 +1604,10 @@ async def main():
         log_manager.info("进入等待命令模式 - 环境保持运行")
         log_manager.info("支持的命令: interview, batch_interview, close_env")
         log_manager.info("=" * 60)
+        # Interviews answer through the "chat" model order from here on.
+        for platform_result in (twitter_result, reddit_result):
+            if platform_result is not None and switch_model_route(platform_result.model, "chat"):
+                log_manager.info("采访改用“对话”的模型顺序")
         
         # 创建IPC处理器
         ipc_handler = ParallelIPCHandler(

@@ -50,6 +50,10 @@ def create_app(config_class=Config):
     SimulationRunner.register_cleanup()
     if should_log_startup:
         logger.info("已注册模拟进程清理函数")
+    # 上次关闭时被一起结束的采访环境，状态文件可能还写着"在运行"
+    stale_envs = SimulationRunner.reconcile_stale_environments()
+    if stale_envs:
+        logger.info(f"已把失效的采访环境标为关闭: {stale_envs}")
     
     # 请求日志中间件
     @app.before_request
@@ -107,7 +111,9 @@ def create_app(config_class=Config):
             return jsonify(success=False, error='请从工作台重新应用配置。',
                            code='CONFIG_NOT_APPLIED', applied=False), 409
         try:
-            return jsonify(success=True, data=apply_selected_config(expected_revision=expected_revision))
+            gateway = content.get('gateway') if isinstance(content, dict) else None
+            return jsonify(success=True, data=apply_selected_config(
+                expected_revision=expected_revision, gateway=gateway))
         except ValueError as error:
             return jsonify(success=False, error=str(error), code='CONFIG_NOT_APPLIED',
                            applied=False, expected_revision=expected_revision), 409

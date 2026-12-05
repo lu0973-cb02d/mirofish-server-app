@@ -48,7 +48,8 @@ class Project:
     
     # 配置
     simulation_requirement: Optional[str] = None
-    chunk_size: int = 500
+    # 新项目用当前默认值；旧项目从 project.json 读回自己的值，重试时才能对上 Zep 批次
+    chunk_size: int = field(default_factory=lambda: Config.DEFAULT_CHUNK_SIZE)
     chunk_overlap: int = 50
     
     # 错误信息
@@ -98,6 +99,7 @@ class Project:
             zep_batch_id=data.get('zep_batch_id'),
             zep_batch_operation_id=data.get('zep_batch_operation_id'),
             simulation_requirement=data.get('simulation_requirement'),
+            # 缺这个字段的旧文件当年是按 500 切的，不能套用新默认值
             chunk_size=data.get('chunk_size', 500),
             chunk_overlap=data.get('chunk_overlap', 50),
             error=data.get('error')

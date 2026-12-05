@@ -465,7 +465,7 @@ def _build_graph_impl():
         {
             "project_id": "proj_xxxx",  // 必填，来自接口1
             "graph_name": "图谱名称",    // 可选
-            "chunk_size": 500,          // 可选，默认500
+            "chunk_size": 1500,         // 可选，默认取项目保存的值（新项目 1500）
             "chunk_overlap": 50         // 可选，默认50
         }
         
@@ -540,27 +540,34 @@ def _build_graph_impl():
                     }
                 })
 
-            if (
-                not force
-                and project.graph_id
-                and project.zep_batch_id
-                and project.zep_batch_operation_id
-            ):
-                builder = GraphBuilderService()
-                batch_summary = builder.get_batch_summary(project.zep_batch_id)
-                if getattr(batch_summary, "status", None) in {
-                    "queued",
-                    "processing",
-                    "succeeded",
-                }:
-                    resume_existing_batch = True
+        # 构建被打断（服务重启）或等 Zep 超时判失败时，Zep 那批数据往往其实已经处理完
+        # 或还在处理：接着用，不删图谱从头重传。
+        if (
+            project.status in {ProjectStatus.GRAPH_BUILDING, ProjectStatus.FAILED}
+            and not force
+            and project.graph_id
+            and project.zep_batch_id
+            and project.zep_batch_operation_id
+        ):
+            try:
+                batch_summary = GraphBuilderService().get_batch_summary(project.zep_batch_id)
+            except Exception as error:
+                if project.status == ProjectStatus.GRAPH_BUILDING:
+                    raise
+                logger.warning(f"查询 Zep 批次失败，改为重新构建: {type(error).__name__}")
+                batch_summary = None
+            if getattr(batch_summary, "status", None) in {
+                "queued",
+                "processing",
+                "succeeded",
+            }:
+                resume_existing_batch = True
+                project.error = None
 
+        if project.status == ProjectStatus.GRAPH_BUILDING:
             if not resume_existing_batch:
                 project.status = ProjectStatus.FAILED
-                project.error = (
-                    "Graph build task is no longer present; the persisted Zep "
-                    "batch cannot be resumed automatically"
-                )
+                project.error = "构建被中断，Zep 里的数据也没法接着用，请点重试重新构建。"
                 ProjectManager.save_project(project)
                 if not force:
                     return jsonify({
@@ -619,8 +626,9 @@ def _build_graph_impl():
             }), 400
 
         # Only mutate Cloud state after the complete rebuild request validates.
-        if project.status == ProjectStatus.FAILED or (
-            force and project.status == ProjectStatus.GRAPH_COMPLETED
+        if not resume_existing_batch and (
+            project.status == ProjectStatus.FAILED
+            or (force and project.status == ProjectStatus.GRAPH_COMPLETED)
         ):
             graph_id_to_delete = project.graph_id
             graph_guard = (

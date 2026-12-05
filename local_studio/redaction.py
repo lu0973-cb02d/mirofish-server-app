@@ -85,6 +85,11 @@ def _config_secrets(root) -> tuple[set[str], bool]:
                     key = store._runtime_item(item, kind).get("key")
                     if isinstance(key, str) and key:
                         found.add(key)
+                    # Vertex entries hold a whole pool of keys, enabled or not.
+                    for entry in (item.get("keys") if isinstance(item.get("keys"), list) else []):
+                        pooled = store.codec.decrypt(entry["key_enc"])
+                        if isinstance(pooled, str) and pooled:
+                            found.add(pooled)
             cached["secrets"].update(found)
             cached.update(stamp=stamp, failed_until=0.0)
             return set(cached["secrets"]), True

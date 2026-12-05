@@ -416,3 +416,83 @@ def test_graph_reset_and_memory_start_cannot_cross_between_delete_and_clear(
     assert results["start"][1] == 409
     assert runner_called == []
     assert project.graph_id is None
+
+
+def _resume_env(monkeypatch, project, batch_status=None, batch_error=None):
+    events = []
+
+    class Tasks:
+        def get_task(self, _task_id):
+            return None
+
+        def create_task(self, _description):
+            return "task-new"
+
+    class Builder:
+        def __init__(self, **_kwargs):
+            pass
+
+        def get_batch_summary(self, batch_id):
+            events.append(("summary", batch_id))
+            if batch_error:
+                raise batch_error
+            return SimpleNamespace(status=batch_status)
+
+        def delete_graph(self, graph_id):
+            events.append(("cloud-delete", graph_id))
+
+    class Thread:
+        def __init__(self, *, target, daemon):
+            pass
+
+        def start(self):
+            events.append(("thread",))
+
+    monkeypatch.setattr(graph_api.Config, "ZEP_API_KEY", "test-key")
+    monkeypatch.setattr(graph_api, "TaskManager", Tasks)
+    monkeypatch.setattr(graph_api, "GraphBuilderService", Builder)
+    monkeypatch.setattr(graph_api.threading, "Thread", Thread)
+    monkeypatch.setattr(graph_api, "_delete_cloud_graph_if_present", lambda gid: events.append(("cloud-delete", gid)))
+    monkeypatch.setattr(graph_api.ProjectManager, "get_project", classmethod(lambda _cls, _pid: project))
+    monkeypatch.setattr(graph_api.ProjectManager, "get_extracted_text", classmethod(lambda _cls, _pid: "source text"))
+    monkeypatch.setattr(graph_api.ProjectManager, "save_project", classmethod(lambda _cls, _p: None))
+    return events
+
+
+def _build(force=False):
+    app = Flask(__name__)
+    with app.test_request_context("/api/graph/build", method="POST", json={"project_id": "proj-1", "force": force}):
+        return _json_result(graph_api.build_graph())
+
+
+def test_failed_build_whose_zep_batch_finished_later_is_resumed_not_rebuilt(monkeypatch):
+    # 回归：等 Zep 超时判失败，但 Zep 其实处理成功了；重试应接着用，不删图谱重传
+    project = _project(ProjectStatus.FAILED)
+    project.error = "Zep batch batch-1 did not finish within 600s"
+    events = _resume_env(monkeypatch, project, batch_status="succeeded")
+    body, status = _build()
+    assert status == 200 and body["data"]["resumed"] is True
+    assert ("cloud-delete", "graph-1") not in events
+    assert project.graph_id == "graph-1" and project.error is None
+    assert project.status == ProjectStatus.GRAPH_BUILDING
+
+
+def test_failed_build_is_rebuilt_when_zep_batch_cannot_be_read(monkeypatch):
+    project = _project(ProjectStatus.FAILED)
+    events = _resume_env(monkeypatch, project, batch_error=RuntimeError("zep down"))
+    body, status = _build()
+    assert status == 200 and body["data"]["resumed"] is False
+    assert ("cloud-delete", "graph-1") in events
+
+
+def test_forced_rebuild_never_resumes(monkeypatch):
+    project = _project(ProjectStatus.FAILED)
+    events = _resume_env(monkeypatch, project, batch_status="succeeded")
+    body, status = _build(force=True)
+    assert body["data"]["resumed"] is False
+    assert ("summary", "batch-1") not in events and ("cloud-delete", "graph-1") in events
+
+
+def test_zep_wait_is_long_enough_for_real_batches():
+    from app.utils import zep
+    assert zep.ZEP_INGESTION_WAIT_TIMEOUT_SECONDS >= 1800

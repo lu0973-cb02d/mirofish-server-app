@@ -1,0 +1,13 @@
+node_modules/
+dist/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/release/
+*.keystore
+*.jks
+keystore.properties
+# 本机专用的默认服务器地址等
+.env.local
+.env.*.local

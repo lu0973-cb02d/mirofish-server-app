@@ -98,6 +98,59 @@ class DPAPICodec:
             raise ConfigError("密钥解锁失败，请使用原来的 Windows 用户账户。") from None
 
 
+class KeyFileCodec:
+    """Linux server vault: Fernet encryption with a key file readable only by the service user.
+
+    The key file lives outside the records directory, so record backups never
+    contain it. Anyone with root on the server can still read both files; this
+    protects against copied configs and backups, not against the server owner.
+    """
+
+    _PREFIX = "fernet:v1:"
+
+    def __init__(self, key_file: Path | str) -> None:
+        from cryptography.fernet import Fernet
+
+        path = Path(key_file)
+        try:
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(Fernet.generate_key())
+            if os.name != "nt" and path.stat().st_mode & 0o077:
+                raise ConfigError("密钥文件权限过宽，请改为仅服务账号可读（600）。")
+            self._fernet = Fernet(path.read_bytes().strip())
+        except ConfigError:
+            raise
+        except Exception:
+            raise ConfigError("无法读取服务器密钥文件，未读取任何明文密钥。") from None
+
+    def encrypt(self, plaintext: str) -> str:
+        try:
+            return self._PREFIX + self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+        except Exception:
+            raise ConfigError("密钥加密失败，未保存配置。") from None
+
+    def decrypt(self, ciphertext: str) -> str:
+        if not isinstance(ciphertext, str) or not ciphertext.startswith(self._PREFIX):
+            raise ConfigError("密钥保险箱格式无效，未读取任何明文密钥。")
+        try:
+            return self._fernet.decrypt(ciphertext[len(self._PREFIX):].encode("ascii")).decode("utf-8")
+        except Exception:
+            raise ConfigError("密钥解锁失败，服务器密钥文件可能已更换。") from None
+
+
+def default_codec() -> SecretCodec:
+    """DPAPI on Windows; on a server, an explicitly configured key file. Never plaintext."""
+    if os.name == "nt":
+        return DPAPICodec()
+    key_file = os.environ.get("MIROFISH_VAULT_KEY_FILE", "").strip()
+    if not key_file:
+        raise ConfigError("服务器未配置密钥文件（MIROFISH_VAULT_KEY_FILE），无法安全保存密钥。")
+    return KeyFileCodec(key_file)
+
+
 PROVIDER_PRESETS = (
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": ""},
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
@@ -105,8 +158,43 @@ PROVIDER_PRESETS = (
     {"id": "gemini", "name": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": ""},
     {"id": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": ""},
     {"id": "ollama", "name": "本地 Ollama", "base_url": "http://127.0.0.1:11434/v1", "model": ""},
+    {"id": "vertex", "name": "Google Vertex AI（API Key）", "base_url": "https://aiplatform.googleapis.com",
+     "model": "gemini-3.8-flash", "provider": "vertex"},
     {"id": "custom", "name": "自定义兼容接口", "base_url": "", "model": ""},
 )
+
+# Vertex AI (API-key mode) is reached through the local gateway, never directly by the engine.
+VERTEX_BASE_URL = "https://aiplatform.googleapis.com"
+VERTEX_MODEL_PATTERN = re.compile(r"^gemini-[A-Za-z0-9._-]+$")
+VERTEX_PROJECT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+VERTEX_LOCATION_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+VERTEX_MAX_KEYS = 50
+# Built-in picker list when Google does not return one. Source: Vertex AI model
+# pages (docs.cloud.google.com/vertex-ai/generative-ai/docs/models and
+# learn/model-versions), checked 2026-11-29. Text/chat models only; models past
+# their Vertex retirement date (2.5 series on 2026-10-20, 3.6 Flash on
+# 2026-11-19) are left out. Newest first.
+VERTEX_MODEL_CANDIDATES = (
+    "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon",
+    "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+)
+# Upstream list entries that are not chat models (image, speech, live, video,
+# embeddings) or need a separate allowlist; hidden from the picker.
+VERTEX_NON_CHAT = re.compile(r"(image|tts|live|audio|embedding|omni|transcribe|robotics|nano-banana|cyber)", re.I)
+
+# Kinds of work that can pick their own ordered model chain. A kind without its
+# own chain follows ``default``. The engine reaches each kind through its own
+# route on the local model router (``/r/<kind>/v1``).
+ROUTE_TASKS = (
+    {"id": "simulation", "name": "推演", "desc": "推演里各个角色发帖、评论、互动"},
+    {"id": "report", "name": "报告生成", "desc": "写分析报告和报告里的检索小结"},
+    {"id": "chat", "name": "对话", "desc": "报告助手问答和推演后的角色采访"},
+    {"id": "prep", "name": "环境准备", "desc": "生成人设和推演参数"},
+    {"id": "graph", "name": "图谱/本体", "desc": "从资料里提取本体和图谱结构"},
+)
+ROUTE_TASK_IDS = tuple(task["id"] for task in ROUTE_TASKS)
+ROUTE_MAX_ITEMS = 8
 
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -162,7 +250,7 @@ class ConfigStore:
         self.root = Path(root).resolve()
         self.directory = self.root / "studio_data"
         self.path = self.directory / "config.json"
-        self.codec = codec if codec is not None else DPAPICodec()
+        self.codec = codec if codec is not None else default_codec()
         with _LOCKS_GUARD:
             self._thread_lock = _LOCKS.setdefault(os.path.normcase(str(self.path)), threading.RLock())
 
@@ -243,11 +331,183 @@ class ConfigStore:
                     if kind == "models":
                         normalize_base_url(item.get("base_url"))
                         _text(item.get("model"), "模型名称")
+                        self._validate_vertex_item(item)
                     else:
                         _text(item.get("group"), "项目分组", maximum=120)
+            if "routing" in data:
+                self._check_routing(data["routing"], data["models"])
             return data
         except (OSError, UnicodeError, ValueError, TypeError):
             raise ConfigError("配置文件格式无效或无法读取。原文件已保留，请先修复配置文件。") from None
+
+    @staticmethod
+    def _validate_vertex_item(item: dict) -> None:
+        """Strict on-disk shape of a model entry; legacy entries have no provider and are OpenAI."""
+        provider = item.get("provider", "openai")
+        if provider not in {"openai", "vertex"}:
+            raise ValueError
+        if provider == "openai":
+            return
+        if (item.get("base_url") != VERTEX_BASE_URL or not isinstance(item.get("model"), str)
+                or not VERTEX_MODEL_PATTERN.fullmatch(item["model"])):
+            raise ValueError
+        project, location = item.get("vertex_project", ""), item.get("vertex_location", "global")
+        if (not isinstance(project, str) or (project and not VERTEX_PROJECT_PATTERN.fullmatch(project))
+                or not isinstance(location, str) or not VERTEX_LOCATION_PATTERN.fullmatch(location)):
+            raise ValueError
+        keys = item.get("keys")
+        if not isinstance(keys, list) or len(keys) > VERTEX_MAX_KEYS:
+            raise ValueError
+        seen = set()
+        for entry in keys:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
+                    or not _ID.fullmatch(entry["id"]) or entry["id"] in seen
+                    or type(entry.get("enabled")) is not bool
+                    or not isinstance(entry.get("key_enc"), str) or not entry["key_enc"]
+                    or not isinstance(entry.get("key_hint"), str)
+                    or any(name in entry for name in ("key", "api_key", "password"))):
+                raise ValueError
+            if entry["key_hint"] and (not entry["key_hint"].startswith("••••")
+                                      or len(entry["key_hint"]) not in {4, 8}):
+                raise ValueError
+            seen.add(entry["id"])
+        # The legacy single-key fields mirror the first key so generic checks keep working.
+        if (item["key_enc"] != (keys[0]["key_enc"] if keys else "")
+                or item["key_hint"] != (keys[0]["key_hint"] if keys else "")):
+            raise ValueError
+
+    # routing -------------------------------------------------------------
+    @staticmethod
+    def _check_chain(chain: Any, models: list, label: str) -> list:
+        """Validate one ordered chain of ``{"source", "model"}`` items and return a clean copy."""
+        if not isinstance(chain, list):
+            raise ConfigError(f"{label}必须是列表。")
+        if len(chain) > ROUTE_MAX_ITEMS:
+            raise ConfigError(f"{label}最多放 {ROUTE_MAX_ITEMS} 个模型。")
+        by_id = {item["id"]: item for item in models}
+        result, seen = [], set()
+        for entry in chain:
+            if not isinstance(entry, dict) or set(entry) - {"source", "model"}:
+                raise ConfigError(f"{label}里有格式不对的条目。")
+            source = entry.get("source")
+            if not isinstance(source, str) or source not in by_id:
+                raise ConfigError(f"{label}里引用的模型来源不存在，请刷新后重试。")
+            model = _text(entry.get("model", ""), "模型名称")
+            if by_id[source].get("provider", "openai") == "vertex" and model \
+                    and not VERTEX_MODEL_PATTERN.fullmatch(model):
+                raise ConfigError("Vertex 只能使用 Gemini 系列模型。")
+            effective = model or by_id[source]["model"]
+            if (source, effective) in seen:
+                raise ConfigError(f"{label}里同一个模型重复出现了。")
+            seen.add((source, effective))
+            result.append({"source": source, "model": model})
+        return result
+
+    @classmethod
+    def _check_routing(cls, routing: Any, models: list) -> dict:
+        if not isinstance(routing, dict) or set(routing) - {"default", *ROUTE_TASK_IDS}:
+            raise ConfigError("分析顺序的格式不正确。")
+        clean = {"default": cls._check_chain(routing.get("default", []), models, "默认顺序")}
+        names = {task["id"]: task["name"] for task in ROUTE_TASKS}
+        for task in ROUTE_TASK_IDS:
+            chain = routing.get(task)
+            if chain is None:
+                continue
+            chain = cls._check_chain(chain, models, f"“{names[task]}”的顺序")
+            if chain:  # an empty custom chain means "follow the default order"
+                clean[task] = chain
+        return clean
+
+    @staticmethod
+    def _effective_routing(data: dict) -> dict:
+        """Routing as used at runtime; older files fall back to the single active model."""
+        routing = data.get("routing")
+        if isinstance(routing, dict):
+            default = [dict(item) for item in routing.get("default", [])]
+            tasks = {task: [dict(item) for item in routing[task]] if routing.get(task) else None
+                     for task in ROUTE_TASK_IDS}
+        else:
+            default = [{"source": data["active_model_id"], "model": ""}] if data["active_model_id"] else []
+            tasks = {task: None for task in ROUTE_TASK_IDS}
+        return {"default": default, "tasks": tasks}
+
+    @classmethod
+    def _sync_active(cls, data: dict) -> None:
+        """Materialize routing and keep ``active_model_id`` = first enabled source of the default order."""
+        if not isinstance(data.get("routing"), dict):
+            data["routing"] = {"default": cls._effective_routing(data)["default"]}
+        known = {item["id"]: item for item in data["models"]}
+        for name in list(data["routing"]):
+            data["routing"][name] = [item for item in data["routing"][name] if item["source"] in known]
+            if name != "default" and not data["routing"][name]:
+                del data["routing"][name]
+        first = next((item["source"] for item in data["routing"]["default"]
+                      if known[item["source"]]["enabled"]), "")
+        data["active_model_id"] = first
+
+    def save_routing(self, payload: Any) -> dict:
+        """Replace the default order and every per-work order in one atomic save."""
+        with self._locked():
+            data = self._load()
+            routing = self._check_routing(payload, data["models"])
+            if data["models"] and not routing["default"]:
+                raise ConfigError("默认顺序里至少要放一个模型。")
+            data["routing"] = routing
+            self._sync_active(data)
+            self._save(data)
+            return self._public_routing(data)
+
+    @classmethod
+    def _public_routing(cls, data: dict) -> dict:
+        routing = cls._effective_routing(data)
+        return {"default": routing["default"], "tasks": routing["tasks"]}
+
+    def router_runtime(self) -> dict:
+        """Backend-only, in-memory plaintext snapshot for the local model router.
+
+        ``chains`` holds every kind of work (and ``default``) already resolved to an
+        ordered list of ``{"source", "model"}``. A source whose key cannot be unlocked
+        is still listed, with ``error`` set, so one broken entry never stops the rest.
+        """
+        with self._locked():
+            data = self._load()
+            routing = self._effective_routing(data)
+            by_id = {item["id"]: item for item in data["models"]}
+            chains = {"default": [], **{task: [] for task in ROUTE_TASK_IDS}}
+            used = set()
+            for name in chains:
+                chain = routing["default"] if name == "default" else (routing["tasks"][name] or routing["default"])
+                for entry in chain:
+                    item = by_id.get(entry["source"])
+                    if item is None:
+                        continue
+                    chains[name].append({"source": item["id"], "model": entry["model"] or item["model"]})
+                    used.add(item["id"])
+            sources = {}
+            for identifier in used:
+                item = by_id[identifier]
+                provider = item.get("provider", "openai")
+                source = {"id": identifier, "name": item["name"], "provider": provider,
+                          "enabled": item["enabled"], "error": ""}
+                try:
+                    if provider == "vertex":
+                        keys = []
+                        for entry in item["keys"]:
+                            if not entry["enabled"]:
+                                continue
+                            plain = self.codec.decrypt(entry["key_enc"])
+                            _text(plain, "API Key", maximum=16384, empty=False)
+                            keys.append({"id": entry["id"], "key": plain, "key_hint": entry["key_hint"]})
+                        source.update(project=item.get("vertex_project", ""),
+                                      location=item.get("vertex_location", "global"), keys=keys)
+                    else:
+                        key = self.codec.decrypt(item["key_enc"]) if item["key_enc"] else ""
+                        _text(key, "API Key", maximum=16384)
+                        source.update(base_url=item["base_url"], key=key)
+                except Exception:
+                    source.update(error="密钥解锁失败", keys=[], key="", base_url=item.get("base_url", ""))
+                sources[identifier] = source
+            return {"sources": sources, "chains": chains}
 
     def _save(self, data: dict) -> None:
         temporary: Path | None = None
@@ -275,6 +535,16 @@ class ConfigStore:
             "id", "name", "group", "enabled")
         result = {name: item[name] for name in fields}
         result.update(has_key=bool(item["key_enc"]), key_hint=item["key_hint"] if item["key_enc"] else "")
+        if kind == "models":
+            result["provider"] = item.get("provider", "openai")
+            if result["provider"] == "vertex":
+                keys = item["keys"]
+                result.update(vertex_project=item.get("vertex_project", ""),
+                              vertex_location=item.get("vertex_location", "global"),
+                              keys=[{"id": k["id"], "key_hint": k["key_hint"], "enabled": k["enabled"]}
+                                    for k in keys],
+                              has_key=any(k["enabled"] for k in keys),
+                              key_hint=keys[0]["key_hint"] if keys else "")
         return result
 
     def public(self) -> dict:
@@ -284,14 +554,19 @@ class ConfigStore:
                     "active_zep_id": data["active_zep_id"], "auto_zep": data["auto_zep"],
                     "models": [self._public_item(item, "models") for item in data["models"]],
                     "zep": [self._public_item(item, "zep") for item in data["zep"]],
+                    "routing": self._public_routing(data),
+                    "route_tasks": copy.deepcopy(list(ROUTE_TASKS)),
                     "presets": copy.deepcopy(list(PROVIDER_PRESETS))}
 
     @staticmethod
     def _selected_revision(data: dict) -> str:
-        """Hash only selected runtime inputs; names/hints/inactive presets do not apply."""
-        selected = {}
+        """Hash only the inputs the engine process itself holds; names/hints do not apply.
+
+        Models are not part of it: the engine only knows the local model router, which
+        picks up model, key and order changes live, so they never need an engine apply.
+        """
+        selected = {"llm": "model-router-v1"}
         for kind, active_field, fields in (
-            ("models", "active_model_id", ("id", "base_url", "model", "enabled", "key_enc")),
             ("zep", "active_zep_id", ("id", "group", "enabled", "key_enc")),
         ):
             selected[active_field] = data[active_field]
@@ -312,11 +587,14 @@ class ConfigStore:
             revision = self._selected_revision(data)
             if expected_revision is not None and expected_revision != revision:
                 raise ConfigError("所选配置已变化，本次请求未应用。请刷新后重新启用预设。")
-            model = self._find(data, "models", data["active_model_id"])
             zep = self._find(data, "zep", data["active_zep_id"])
-            if not model["enabled"] or not zep["enabled"]:
+            if not zep["enabled"]:
                 raise ConfigError("所选配置已停用。")
-            return {"revision": revision, "model": self._runtime_item(model, "models"),
+            # ``model`` is the first enabled source of the default order: only used when
+            # the engine runs without the local model router (direct, no fallback).
+            model = next((item for item in data["models"] if item["id"] == data["active_model_id"]
+                          and item["enabled"]), None)
+            return {"revision": revision, "model": self._runtime_item(model, "models") if model else None,
                     "zep": self._runtime_item(zep, "zep")}
 
     def _snapshot(self) -> dict:
@@ -346,6 +624,13 @@ class ConfigStore:
                   "name": name, "enabled": _boolean(payload.get("enabled", previous.get("enabled", True)), "启用状态"),
                   "key_enc": previous.get("key_enc", ""), "key_hint": previous.get("key_hint", "")}
         if kind == "models":
+            provider = payload.get("provider", previous.get("provider", "openai"))
+            if provider not in {"openai", "vertex"}:
+                raise ConfigError("不支持的模型服务商。")
+            if previous and previous.get("provider", "openai") != provider:
+                raise ConfigError("不能更改已有配置的服务商，请新建一组配置。")
+            if provider == "vertex":
+                return self._prepare_vertex(payload, previous, result)
             result["base_url"] = normalize_base_url(payload.get("base_url", previous.get("base_url", "")))
             result["model"] = _text(payload.get("model", previous.get("model", "")), "模型名称")
         else:
@@ -366,6 +651,76 @@ class ConfigStore:
             result.update(key_enc=encrypted, key_hint=_key_hint(key))
         return result
 
+    def _encrypt_key(self, key: str) -> str:
+        try:
+            encrypted = self.codec.encrypt(key)
+            if not isinstance(encrypted, str) or not encrypted or encrypted == key:
+                raise ValueError
+            return encrypted
+        except Exception:
+            raise _SecretStorageError("密钥加密失败，未保存配置。") from None
+
+    def _prepare_vertex(self, payload: dict, previous: dict, result: dict) -> dict:
+        """Vertex entry: fixed base URL, Gemini-only model and a list of encrypted keys."""
+        result["provider"] = "vertex"
+        result["base_url"] = VERTEX_BASE_URL
+        model = _text(payload.get("model", previous.get("model", "")), "模型名称")
+        if not VERTEX_MODEL_PATTERN.fullmatch(model):
+            raise ConfigError("Vertex 只能使用 Gemini 系列模型。")
+        result["model"] = model
+        project = _text(payload.get("vertex_project", previous.get("vertex_project", "")),
+                        "Vertex 项目 ID", maximum=128)
+        if project and not VERTEX_PROJECT_PATTERN.fullmatch(project):
+            raise ConfigError("Vertex 项目 ID 格式不正确。")
+        location = _text(payload.get("vertex_location", previous.get("vertex_location", "global")),
+                         "Vertex 区域", maximum=40) or "global"
+        if not VERTEX_LOCATION_PATTERN.fullmatch(location):
+            raise ConfigError("Vertex 区域格式不正确，例如 global 或 us-central1。")
+        result.update(vertex_project=project, vertex_location=location)
+
+        keys = [dict(entry) for entry in previous.get("keys", [])]
+        clear_key = _boolean(payload.get("clear_key", False), "清除密钥")
+        additions = payload.get("add_keys", [])
+        if not isinstance(additions, list):
+            raise ConfigError("add_keys 必须是密钥列表。")
+        additions = [_text(value, "API Key", maximum=16384, empty=False) for value in additions]
+        single = _text(payload.get("key", ""), "API Key", maximum=16384)
+        if single:
+            additions.append(single)
+        if clear_key and additions:
+            raise ConfigError("不能同时填写新密钥和清除密钥。")
+        removals = payload.get("remove_key_ids", [])
+        if not isinstance(removals, list) or any(not isinstance(value, str) for value in removals):
+            raise ConfigError("remove_key_ids 必须是密钥编号列表。")
+        toggles = payload.get("key_enabled", {})
+        if not isinstance(toggles, dict):
+            raise ConfigError("key_enabled 必须是 {密钥编号: 开关} 形式。")
+        for value in toggles.values():
+            _boolean(value, "密钥启用状态")
+        if clear_key:
+            keys = []
+        removed = set(removals)
+        keys = [entry for entry in keys if entry["id"] not in removed]
+        for entry in keys:
+            if entry["id"] in toggles:
+                entry["enabled"] = toggles[entry["id"]]
+        if additions:
+            try:
+                known = {self.codec.decrypt(entry["key_enc"]) for entry in keys}
+            except Exception:
+                raise ConfigError("密钥解锁失败，请重新保存密钥或使用原来的 Windows 用户账户。") from None
+            for key in additions:
+                if key in known:
+                    continue
+                known.add(key)
+                keys.append({"id": "key_" + uuid.uuid4().hex[:12], "key_enc": self._encrypt_key(key),
+                             "key_hint": _key_hint(key), "enabled": True})
+        if len(keys) > VERTEX_MAX_KEYS:
+            raise ConfigError(f"一个配置最多保存 {VERTEX_MAX_KEYS} 把密钥。")
+        result["keys"] = keys
+        result.update(key_enc=keys[0]["key_enc"] if keys else "", key_hint=keys[0]["key_hint"] if keys else "")
+        return result
+
     def _save_item(self, payload: Any, kind: str) -> dict:
         if not isinstance(payload, dict):
             raise ConfigError("配置内容格式不正确。")
@@ -377,10 +732,12 @@ class ConfigStore:
                 data[kind][data[kind].index(existing)] = item
             else:
                 data[kind].append(item)
-            # Disabling an active profile must never silently select another key.
-            active_field = "active_model_id" if kind == "models" else "active_zep_id"
-            if not item["enabled"] and data[active_field] == item["id"]:
-                data[active_field] = ""
+            if kind == "models":
+                # A new model only joins an order when the user puts it there.
+                self._sync_active(data)
+            # Disabling an active Zep profile must never silently select another key.
+            elif not item["enabled"] and data["active_zep_id"] == item["id"]:
+                data["active_zep_id"] = ""
             self._save(data)
             return self._public_item(item, kind)
 
@@ -394,10 +751,13 @@ class ConfigStore:
         with self._locked():
             data = self._load()
             item = self._find(data, kind, identifier)
+            if kind == "models":
+                self._sync_active(data)  # materialize routing before the entry disappears
             data[kind].remove(item)
-            active_field = "active_model_id" if kind == "models" else "active_zep_id"
-            if data[active_field] == identifier:
-                data[active_field] = ""
+            if kind == "models":
+                self._sync_active(data)
+            elif data["active_zep_id"] == identifier:
+                data["active_zep_id"] = ""
             self._save(data)
             return True
 
@@ -417,7 +777,21 @@ class ConfigStore:
                 raise ConfigError("请先获取并选择模型，或手动填写模型名称。")
             if kind == "zep" and not item["key_enc"]:
                 raise ConfigError("请先填写 Zep API Key。")
-            data["active_model_id" if kind == "models" else "active_zep_id"] = identifier
+            if kind == "models" and item.get("provider", "openai") == "vertex" and not any(
+                    k["enabled"] for k in item["keys"]):
+                raise ConfigError("请先添加并启用至少一把 Vertex API Key。")
+            if kind == "models":
+                # "Use this model" = move it to the top of the default order.
+                self._sync_active(data)
+                chain = data["routing"]["default"]
+                current = next((entry for entry in chain if entry["source"] == identifier), None)
+                if current is not None:
+                    chain.remove(current)
+                chain.insert(0, current or {"source": identifier, "model": ""})
+                del chain[ROUTE_MAX_ITEMS:]
+                self._sync_active(data)
+            else:
+                data["active_zep_id"] = identifier
             self._save(data)
             return self._public_item(item, kind)
 
@@ -439,8 +813,14 @@ class ConfigStore:
         result = self._public_item(item, kind)
         result.pop("has_key")
         result.pop("key_hint")
+        key_enc = item["key_enc"]
+        if kind == "models" and item.get("provider", "openai") == "vertex":
+            # Backend callers only see the first enabled key here; the whole pool goes
+            # through ``vertex_runtime`` to the in-process gateway.
+            first = next((k for k in item["keys"] if k["enabled"]), None)
+            key_enc = first["key_enc"] if first else ""
         try:
-            result["key"] = self.codec.decrypt(item["key_enc"]) if item["key_enc"] else ""
+            result["key"] = self.codec.decrypt(key_enc) if key_enc else ""
             _text(result["key"], "API Key", maximum=16384)
         except Exception:
             raise ConfigError("密钥解锁失败，请重新保存密钥或使用原来的 Windows 用户账户。") from None
@@ -460,6 +840,39 @@ class ConfigStore:
 
     def runtime_zep(self, id: str | None = None) -> dict:
         return self._runtime(id, "zep")
+
+    def vertex_runtime(self, identifier: str | None = None, *, only_enabled_keys: bool = True,
+                       require_enabled: bool = True) -> dict | None:
+        """Backend-only plaintext key list of a Vertex entry (default: the active one).
+
+        Returns None when the entry is not a Vertex entry. The result only lives in memory.
+        """
+        with self._locked():
+            data = self._load()
+            target = identifier if identifier is not None else data["active_model_id"]
+            if not target:
+                return None
+            item = next((m for m in data["models"] if m["id"] == target), None)
+            if item is None or item.get("provider", "openai") != "vertex":
+                return None
+            if require_enabled and not item["enabled"]:
+                return None
+            keys = []
+            for entry in item["keys"]:
+                if only_enabled_keys and not entry["enabled"]:
+                    continue
+                try:
+                    plain = self.codec.decrypt(entry["key_enc"])
+                    _text(plain, "API Key", maximum=16384, empty=False)
+                except Exception:
+                    raise ConfigError("密钥解锁失败，请重新保存密钥或使用原来的 Windows 用户账户。") from None
+                keys.append({"id": entry["id"], "key": plain, "key_hint": entry["key_hint"],
+                             "enabled": entry["enabled"]})
+            return {"id": item["id"], "model": item["model"], "project": item.get("vertex_project", ""),
+                    "location": item.get("vertex_location", "global"), "keys": keys}
+
+    def active_vertex(self) -> dict | None:
+        return self.vertex_runtime()
 
     def zep_candidates(self) -> list[dict]:
         with self._locked():

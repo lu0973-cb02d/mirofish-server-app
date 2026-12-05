@@ -1,0 +1,27 @@
+{
+  "name": "mirofish-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "android:sync": "vite build && cap sync android",
+    "android:apk": "vite build && cap sync android && cd android && gradlew.bat assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "6.2.1",
+    "@capacitor/app": "6.0.3",
+    "@capacitor/core": "6.2.1",
+    "@capacitor/haptics": "6.0.3",
+    "@capacitor/preferences": "6.0.4",
+    "@capacitor/status-bar": "6.0.3",
+    "vue": "3.5.24",
+    "vue-router": "4.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.1",
+    "@vitejs/plugin-vue": "6.0.1",
+    "vite": "7.3.6"
+  }
+}

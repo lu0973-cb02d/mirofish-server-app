@@ -1751,6 +1751,28 @@ def start_simulation():
                     "success": False,
                     "error": t('api.simNotReady', status=state.status.value)
                 }), 400
+        elif force:
+            # 推演失败后重新准备过环境时，状态已回到 ready，但上一次的动作日志还在。
+            # 日志是追加写入的，不清理会把旧动作算进新推演。仍在运行的不动，
+            # 由下面的 start_simulation 拒绝。
+            run_state = SimulationRunner.get_run_state(simulation_id)
+            old_process = SimulationRunner._processes.get(simulation_id)
+            if (
+                run_state
+                and run_state.runner_status in {RunnerStatus.FAILED, RunnerStatus.STOPPED}
+                and ZepGraphMemoryManager.get_updater(simulation_id) is None
+                and (old_process is None or old_process.poll() is not None)
+            ):
+                cleanup_result = SimulationRunner.cleanup_simulation_logs(simulation_id)
+                if not cleanup_result.get("success"):
+                    return jsonify({
+                        "success": False,
+                        "error": (
+                            "Failed to clean previous simulation logs: "
+                            f"{cleanup_result.get('errors')}"
+                        ),
+                    }), 500
+                force_restarted = True
         
         # 获取图谱ID（用于图谱记忆更新）
         graph_id = None

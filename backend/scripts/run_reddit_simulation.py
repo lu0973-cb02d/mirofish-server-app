@@ -35,6 +35,7 @@ _backend_dir = os.path.abspath(os.path.join(_scripts_dir, '..'))
 _project_root = os.path.abspath(os.path.join(_backend_dir, '..'))
 sys.path.insert(0, _scripts_dir)
 sys.path.insert(0, _backend_dir)
+from llm_route import route_base_url, switch_model_route  # noqa: E402
 
 # 加载项目根目录的 .env 文件（包含 LLM_API_KEY 等配置）
 from dotenv import load_dotenv
@@ -442,7 +443,8 @@ class RedditSimulationRunner:
         """
         # 优先从 .env 读取配置
         llm_api_key = os.environ.get("LLM_API_KEY", "")
-        llm_base_url = os.environ.get("LLM_BASE_URL", "")
+        # Studio: the "simulation" order on the local model router
+        llm_base_url = route_base_url("simulation", os.environ.get("LLM_BASE_URL", ""))
         llm_model = os.environ.get("LLM_MODEL_NAME", "")
         
         # 如果 .env 中没有，则使用 config 作为备用
@@ -661,6 +663,9 @@ class RedditSimulationRunner:
             print("进入等待命令模式 - 环境保持运行")
             print("支持的命令: interview, batch_interview, close_env")
             print("=" * 60)
+            # Interviews answer through the "chat" model order from here on.
+            if switch_model_route(model, "chat"):
+                print("采访改用“对话”的模型顺序")
             
             self.ipc_handler.update_status("alive")
             

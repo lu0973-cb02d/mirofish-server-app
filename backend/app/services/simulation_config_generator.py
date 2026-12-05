@@ -229,9 +229,10 @@ class SimulationConfigGenerator:
         base_url: Optional[str] = None,
         model_name: Optional[str] = None
     ):
-        self.api_key = api_key or Config.LLM_API_KEY
-        self.base_url = base_url or Config.LLM_BASE_URL
-        self.model_name = model_name or Config.LLM_MODEL_NAME
+        defaults = Config.llm_for('prep')  # persona and parameter generation
+        self.api_key = api_key or defaults['api_key']
+        self.base_url = base_url or defaults['base_url']
+        self.model_name = model_name or defaults['model']
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")

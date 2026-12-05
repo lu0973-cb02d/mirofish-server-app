@@ -33,7 +33,20 @@ class Config:
     LLM_API_KEY = os.environ.get('LLM_API_KEY')
     LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'https://api.openai.com/v1')
     LLM_MODEL_NAME = os.environ.get('LLM_MODEL_NAME', 'gpt-4o-mini')
-    
+
+    # Kinds of work that can use their own model order through the Studio's local
+    # model router (``MIROFISH_LLM_ROUTER``). Without a router every kind uses LLM_*.
+    LLM_TASKS = ('simulation', 'report', 'chat', 'prep', 'graph')
+
+    @classmethod
+    def llm_for(cls, task: str) -> dict:
+        """API key, base URL and model name for one kind of work."""
+        if task not in cls.LLM_TASKS:
+            raise ValueError(f'unknown LLM task: {task}')
+        router = os.environ.get('MIROFISH_LLM_ROUTER', '').rstrip('/')
+        base_url = f'{router}/r/{task}/v1' if router else cls.LLM_BASE_URL
+        return {'api_key': cls.LLM_API_KEY, 'base_url': base_url, 'model': cls.LLM_MODEL_NAME}
+
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
     
@@ -43,7 +56,7 @@ class Config:
     ALLOWED_EXTENSIONS = {'pdf', 'md', 'txt', 'markdown'}
     
     # 文本处理配置
-    DEFAULT_CHUNK_SIZE = 500  # 默认切块大小
+    DEFAULT_CHUNK_SIZE = 1500  # 新项目的默认切块大小；已有项目沿用 project.json 里保存的值
     DEFAULT_CHUNK_OVERLAP = 50  # 默认重叠大小
     
     # OASIS模拟配置

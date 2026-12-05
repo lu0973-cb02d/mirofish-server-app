@@ -1,0 +1,99 @@
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { request, post, get } from '../api.js'
+import { toast, tick } from '../ui.js'
+
+const router = useRouter()
+const name = ref('')
+const question = ref('')
+const files = ref([])
+const pasting = ref(false)
+const pasted = ref('')
+const phase = ref('')          // '' | analyzing | building
+const error = ref('')
+const model = ref('')
+const fileInput = ref(null)
+
+onMounted(async () => { try { model.value = (await get('/studio-api/status')).active_model.model } catch { /* 忽略 */ } })
+
+const OK_EXT = /\.(pdf|md|markdown|txt)$/i
+function pick(e) {
+  const list = [...e.target.files]
+  const bad = list.filter(f => !OK_EXT.test(f.name))
+  if (bad.length) toast('只支持 PDF、Markdown 和 TXT 文件', 'bad')
+  files.value.push(...list.filter(f => OK_EXT.test(f.name)))
+  e.target.value = ''
+}
+const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB'
+const total = computed(() => files.value.reduce((s, f) => s + f.size, 0) + new Blob([pasted.value]).size)
+const ready = computed(() => question.value.trim() && (files.value.length || pasted.value.trim()) && total.value < 50 * 1048576)
+
+async function submit() {
+  error.value = ''
+  phase.value = 'analyzing'
+  try {
+    const form = new FormData()
+    for (const f of files.value) form.append('files', f, f.name)
+    if (pasted.value.trim()) form.append('files', new File([pasted.value], '粘贴的材料.txt', { type: 'text/plain' }))
+    form.append('simulation_requirement', question.value.trim())
+    form.append('project_name', name.value.trim() || question.value.trim().slice(0, 30))
+    let res
+    try {
+      res = await request('/api/graph/ontology/generate', { method: 'POST', form, timeout: 330000 })
+    } catch (e) {
+      // 分析材料要一两分钟，手机切后台或网络晃一下连接就会断，但服务器多半还在处理
+      if (e.code === 'network' || e.code === 'aborted' || e.status === 502 || e.status === 504) {
+        throw new Error('连接中断了，服务器可能还在分析材料。请过一两分钟回首页查看：出现新项目就点进去继续，不用重新上传。')
+      }
+      throw e
+    }
+    phase.value = 'building'
+    try { await post('/api/graph/build', { project_id: res.project_id }, { timeout: 120000 }) }
+    catch (e) { toast('材料已分析好，但开始构建时出错：' + e.message + '。请在详情页点"构建图谱"。', 'bad') }
+    tick('heavy')
+    router.replace('/p/' + res.project_id)
+  } catch (e) {
+    error.value = e.message
+    phase.value = ''
+  }
+}
+</script>
+
+<template>
+  <main class="page">
+    <div class="h"><h1>新建推演</h1></div>
+    <form class="stack" @submit.prevent="submit">
+      <div class="field rise"><label class="lbl" for="nn">项目名称（可不填）</label><input id="nn" v-model="name" class="input" maxlength="60" placeholder="例如：校园食堂调价舆论走向"></div>
+      <div class="field rise" style="--i:1"><label class="lbl" for="nq">想研究的问题</label>
+        <textarea id="nq" v-model="question" class="input" rows="4" placeholder="例如：如果食堂平均涨价 12%，两周内学生的讨论会怎样发展？"></textarea></div>
+      <div class="field rise" style="--i:2"><span class="lbl">背景材料</span>
+        <div class="card mats">
+          <transition-group name="item" tag="div" class="stack" style="gap:6px">
+            <div v-for="(f, i) in files" :key="f.name + i" class="mat"><span>📄 {{ f.name }}</span><span class="lbl num">{{ size(f.size) }}</span><button type="button" class="x" aria-label="移除" @click="files.splice(i, 1)">×</button></div>
+            <div v-if="pasted.trim() && !pasting" key="pasted" class="mat"><span>📝 粘贴的文字</span><span class="lbl num">{{ pasted.length.toLocaleString() }} 字</span><button type="button" class="x" aria-label="移除" @click="pasted = ''">×</button></div>
+          </transition-group>
+          <transition name="grow"><textarea v-if="pasting" v-model="pasted" class="input" rows="7" placeholder="把材料文字粘贴在这里"></textarea></transition>
+          <div class="row2">
+            <button type="button" class="btn ghost sm" style="flex:1" @click="fileInput.click()">上传文件</button>
+            <button type="button" class="btn ghost sm" style="flex:1" @click="pasting = !pasting">{{ pasting ? '收起' : '粘贴文字' }}</button>
+          </div>
+          <input ref="fileInput" type="file" multiple accept=".pdf,.md,.markdown,.txt,application/pdf,text/plain,text/markdown" hidden @change="pick">
+        </div>
+      </div>
+      <div class="card hint rise" style="--i:3">会用当前模型 <b>{{ model || '（未选择）' }}</b>。第 1 步分析材料要几分钟，期间请保持 App 打开；之后的步骤可以离开 App，回来会接着显示进度。</div>
+      <transition name="grow"><p v-if="error" class="err" role="alert">{{ error }}</p></transition>
+      <button class="btn rise" style="--i:4" :disabled="!ready || !!phase">
+        <span v-if="phase" class="spin"></span>{{ phase === 'analyzing' ? '正在分析材料…' : phase === 'building' ? '开始构建图谱…' : '开始第 1 步：构建图谱' }}
+      </button>
+    </form>
+  </main>
+</template>
+
+<style scoped>
+.mats{display:flex;flex-direction:column;gap:8px;padding:12px}
+.mat{display:flex;align-items:center;gap:8px;font-size:14px}
+.mat span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{border:0;background:var(--sunk);border-radius:50%;width:24px;height:24px;color:var(--mute);cursor:pointer}
+.hint{background:var(--accent-soft);border-color:transparent;font-size:13px}
+</style>

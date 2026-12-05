@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 import httpx
 import psutil
 
+# Model name the engine sends; the router ignores it and uses the configured order.
+ROUTER_MODEL_LABEL = "mirofish-auto"
+
 
 class EngineError(ValueError):
     pass
@@ -40,15 +43,23 @@ class EngineManager:
         self.pid = None
         self.created = None
         self.log_handle = None
+        self.router = None  # local model router (ordered fallback per kind of work), created on demand
         self.message = "推演引擎尚未启动"
         self._adopt()
 
     def _python_path(self) -> Path:
         """Return the bundled interpreter or the development virtualenv."""
-        candidates = (
-            self.root / "runtime/python.exe",
-            self.root / "backend/.venv/Scripts/python.exe",
-        )
+        if os.name == "nt":
+            candidates = (
+                self.root / "runtime/python.exe",
+                self.root / "backend/.venv/Scripts/python.exe",
+            )
+        else:
+            # Linux server deployment: the backend virtualenv created by uv.
+            # Keep the venv path itself: bin/python is a symlink, and running the
+            # resolved base interpreter would skip the venv's site-packages.
+            venv_python = self.root / "backend/.venv/bin/python"
+            return venv_python.absolute()
         for candidate in candidates:
             if candidate.exists():
                 return candidate.resolve()
@@ -75,7 +86,7 @@ class EngineManager:
             command = p.cmdline()
             expected_python = self._python_path()
             expected_script = self.root / "backend/run.py"
-            if not command or Path(command[0]).resolve() != expected_python:
+            if not command or Path(command[0]).resolve() != expected_python.resolve():
                 return None
             if not any(Path(arg).is_absolute() and Path(arg).resolve() == expected_script for arg in command[1:]):
                 return None
@@ -156,6 +167,43 @@ class EngineManager:
         if state.get("owned") and not state.get("healthy"):
             raise EngineError("引擎仍在启动或响应恢复中，请稍后再操作。")
 
+    @property
+    def gateway(self):
+        """Older name of the model router (its token is redacted from Studio logs)."""
+        return self.router
+
+    def sync_router(self):
+        """Start the local model router and load the latest sources, keys and orders.
+
+        Returns ``{"base_url", "root_url", "token"}`` for the engine. Changes take effect
+        for the next model request at once; the engine itself never needs them.
+        """
+        with self.lock:
+            if self.router is None:
+                from .model_router import ModelRouter
+                self.router = ModelRouter(state_file=self.state_dir / "model_router.json")
+            self.router.sync_from_store(self.store)
+            self.router.start()
+            return {"base_url": self.router.base_url, "root_url": self.router.root_url,
+                    "token": self.router.token}
+
+    # Older callers (and the Studio start-up hook) still use this name.
+    sync_vertex_gateway = sync_router
+
+    def router_health(self):
+        return self.router.health() if self.router is not None else {"sources": [], "routes": {}}
+
+    def vertex_health(self, identifier=None):
+        """Per-key pool state of a Vertex source (default: first of the default order)."""
+        if self.router is None:
+            return []
+        if identifier is None:
+            try:
+                identifier = self.store.public()["active_model_id"]
+            except (ValueError, OSError):
+                return []
+        return self.router.vertex_health(identifier) if identifier else []
+
     def model_snapshot(self):
         return self._validate_model(self.store.runtime_model())
 
@@ -180,12 +228,18 @@ class EngineManager:
             if self._owned_process():
                 return state
             selected = self.store.runtime_selection()
-            model = self._validate_model(selected["model"])
             zep = selected["zep"]
             if not zep.get("key"):
                 raise EngineError("请先添加并启用一个 Zep 连接。")
             if self._port_in_use():
                 raise EngineError(f"{self.port} 端口被占用，未停止或覆盖其他程序。")
+            try:
+                router = self.sync_router()
+            except (ValueError, OSError):
+                raise EngineError("模型路由未能启动，请检查模型设置。") from None
+            if not self.router.has_usable("default"):
+                raise EngineError("请先添加模型，并在默认顺序里放至少一个可用的模型。")
+            llm_base_url, llm_key = router["base_url"], router["token"]
             self.token, self.instance = secrets.token_urlsafe(32), secrets.token_hex(16)
             env = os.environ.copy()
             env.update({"MIROFISH_STUDIO_ROOT": str(self.data_root),
@@ -193,14 +247,18 @@ class EngineManager:
                         "MIROFISH_CODE_ROOT": str(self.root),
                         "MIROFISH_ENGINE_TOKEN": self.token,
                         "MIROFISH_ENGINE_INSTANCE": self.instance,
-                        "MIROFISH_MODEL_ID": model["id"],
+                        "MIROFISH_MODEL_ID": self.store.public()["active_model_id"],
+                        "MIROFISH_LLM_ROUTER": router["root_url"],
                         "MIROFISH_CONFIG_REVISION": selected["revision"],
-                        "LLM_API_KEY": model["key"], "LLM_BASE_URL": model["base_url"],
-                        "LLM_MODEL_NAME": model["model"], "ZEP_API_KEY": zep["key"],
+                        "LLM_API_KEY": llm_key, "LLM_BASE_URL": llm_base_url,
+                        "LLM_MODEL_NAME": ROUTER_MODEL_LABEL, "ZEP_API_KEY": zep["key"],
                         "FLASK_DEBUG": "false", "FLASK_HOST": "127.0.0.1",
                         "FLASK_PORT": str(self.port), "PYTHONUTF8": "1",
                         "PYTHONIOENCODING": "utf-8"})
             env.pop("ZEP_API_URL", None)
+            # The router is on loopback; a user proxy must never intercept it.
+            for name in ("NO_PROXY", "no_proxy"):
+                env[name] = ",".join(filter(None, [env.get(name, ""), "127.0.0.1", "localhost"]))
             # Do not allow stale boost variables to silently override presets.
             for name in ("LLM_BOOST_API_KEY", "LLM_BOOST_BASE_URL", "LLM_BOOST_MODEL_NAME"):
                 env.pop(name, None)
@@ -210,7 +268,11 @@ class EngineManager:
                 raise EngineError("缺少本地 Python 环境，请修复安装。")
             self.log_handle = (self.state_dir / "engine.log").open("a", encoding="utf-8")
             self.process = subprocess.Popen([str(python), str(self.root / "backend/run.py")],
-                cwd=self.root / "backend", env=env, stdout=self.log_handle,
+                # On a server the code directory is read-only; libraries that write
+                # relative paths (e.g. OASIS creates ./log) need a writable cwd.
+                # run.py's own directory stays on sys.path, so imports are unaffected.
+                cwd=self.root / "backend" if os.name == "nt" else self.data_root,
+                env=env, stdout=self.log_handle,
                 stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.pid = self.process.pid
             self.created = psutil.Process(self.pid).create_time()
@@ -240,9 +302,14 @@ class EngineManager:
                 return None  # A stopped engine reads the selected snapshot at start.
             target = self.store.runtime_revision()
             body, response_status = None, None
+            request_body = {"expected_revision": target}
+            try:
+                request_body["gateway"] = self.sync_router()
+            except (ValueError, OSError):
+                raise EngineError("模型路由无法加载配置，本次配置未应用。") from None
             try:
                 response = self.request("POST", "/api/studio/apply-config",
-                                        json={"expected_revision": target}, timeout=10)
+                                        json=request_body, timeout=10)
                 response_status = response.status_code
                 body = response.json()
                 result = body.get("data") if isinstance(body, dict) else None

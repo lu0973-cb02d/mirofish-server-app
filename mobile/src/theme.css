@@ -1,0 +1,132 @@
+/* MiroFish 手机版：白天/黑夜两套色板 + 统一动效。
+   data-theme="light|dark" 由设置页写入；不设时跟随系统。 */
+:root{
+  --bg:#EEF2F5; --ink:#0F1D2A; --mute:#5B6B7A; --line:#D5DDE4;
+  --surface:#FFFFFF; --sunk:#F5F8FA; --accent:#0B7F75; --accent-ink:#FFFFFF; --accent-soft:#D6EFEC;
+  --run:#B7791F; --run-soft:#FBEFD9; --ok:#2F8F55; --ok-soft:#DCF1E3; --bad:#C2413A; --bad-soft:#F8E0DE;
+  --hero:#0F1D2A; --hero-ink:#EEF2F5; --scrim:rgba(10,19,28,.42);
+  --shadow:0 10px 30px -18px rgba(15,29,42,.35);
+  --sans:"Noto Sans SC","PingFang SC","HarmonyOS Sans SC","MiSans","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"JetBrains Mono","Roboto Mono",ui-monospace,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1); --ease-out:cubic-bezier(.16,1,.3,1);
+  --t-fast:140ms; --t-mid:260ms; --t-slow:420ms;
+  --safe-top:env(safe-area-inset-top,0px); --safe-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0A131C; --ink:#E4ECF2; --mute:#8FA1B1; --line:#22323F;
+  --surface:#111E29; --sunk:#0D1822; --accent:#43C7B7; --accent-ink:#06201D; --accent-soft:#123A38;
+  --run:#E6A845; --run-soft:#3A2C14; --ok:#5CC884; --ok-soft:#163323; --bad:#EE7A72; --bad-soft:#3D1C1A;
+  --hero:#16303A; --hero-ink:#E4ECF2; --scrim:rgba(0,0,0,.55);
+  --shadow:0 10px 30px -18px rgba(0,0,0,.8); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0A131C; --ink:#E4ECF2; --mute:#8FA1B1; --line:#22323F;
+  --surface:#111E29; --sunk:#0D1822; --accent:#43C7B7; --accent-ink:#06201D; --accent-soft:#123A38;
+  --run:#E6A845; --run-soft:#3A2C14; --ok:#5CC884; --ok-soft:#163323; --bad:#EE7A72; --bad-soft:#3D1C1A;
+  --hero:#16303A; --hero-ink:#E4ECF2; --scrim:rgba(0,0,0,.55);
+  --shadow:0 10px 30px -18px rgba(0,0,0,.8); color-scheme:dark}
+
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body,#app{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);overscroll-behavior:none;
+  transition:background-color var(--t-mid) var(--ease),color var(--t-mid) var(--ease)}
+[hidden]{display:none!important}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* 页面骨架 */
+.page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;
+  padding:calc(var(--safe-top) + 10px) 18px calc(var(--safe-bottom) + 104px)}
+.page.bare{padding-bottom:calc(var(--safe-bottom) + 28px)}
+.page.docked{padding-bottom:calc(var(--safe-bottom) + 96px)}
+.h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 14px}
+.h h1{font-size:24px;font-weight:900;margin:0;letter-spacing:.01em;text-wrap:balance}
+.h h2{font-size:20px;font-weight:900;margin:0;text-wrap:balance}
+.back{display:inline-flex;align-items:center;gap:2px;background:none;border:0;color:var(--accent);font-weight:500;padding:8px 8px 8px 0;cursor:pointer}
+.lbl{font-size:12px;color:var(--mute);letter-spacing:.04em}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--mute)}
+.section-t{font-size:13px;font-weight:700;color:var(--mute);margin:22px 0 8px}
+.stack{display:flex;flex-direction:column;gap:10px}
+.row2{display:flex;gap:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px;
+  transition:background-color var(--t-mid) var(--ease),border-color var(--t-mid) var(--ease),transform var(--t-fast) var(--ease)}
+.tap{cursor:pointer}
+.tap:active{transform:scale(.98)}
+.empty{text-align:center;color:var(--mute);padding:40px 12px}
+.empty b{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+
+/* 状态标签 */
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.pill.run{background:var(--run-soft);color:var(--run)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.idle{background:var(--sunk);color:var(--mute);border:1px solid var(--line)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.run .dot{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+
+/* 按钮 */
+.btn{display:flex;justify-content:center;align-items:center;gap:6px;width:100%;border:0;border-radius:14px;padding:13px;
+  font-weight:700;white-space:nowrap;cursor:pointer;background:var(--accent);color:var(--accent-ink);
+  transition:transform var(--t-fast) var(--ease),opacity var(--t-fast),background-color var(--t-mid)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;pointer-events:none}
+.btn.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.btn.danger{background:var(--bad-soft);color:var(--bad)}
+.btn.sm{padding:9px 14px;font-size:14px;width:auto}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* 表单 */
+.field{display:flex;flex-direction:column;gap:6px}
+.input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 12px;resize:none;
+  transition:border-color var(--t-fast),box-shadow var(--t-fast)}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);outline:none}
+.err{color:var(--bad);font-size:13px}
+
+/* 设置分组 */
+.group{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.group .row{display:flex;align-items:center;gap:12px;padding:13px 14px;border-top:1px solid var(--line);background:none;border-left:0;border-right:0;border-bottom:0;width:100%;text-align:left;cursor:pointer}
+.group .row:first-child{border-top:0}
+.group .row:active{background:var(--sunk)}
+.group .t{flex:1;min-width:0}
+.group .t b{display:block;font-weight:500}
+.group .t span{font-size:12px;color:var(--mute)}
+.chev{color:var(--mute)}
+
+/* 分段切换 */
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:3px}
+.seg button{position:relative;z-index:1;border:0;background:none;padding:8px;border-radius:9px;color:var(--mute);cursor:pointer;transition:color var(--t-mid)}
+.seg button.on{color:var(--hero-ink)}
+.seg .thumb{position:absolute;left:3px;top:3px;bottom:3px;border-radius:9px;background:var(--hero);transition:transform var(--t-mid) var(--ease-out)}
+
+/* ===== 动效 ===== */
+/* 页面前进/后退：推入与弹出 */
+.push-enter-active,.push-leave-active,.pop-enter-active,.pop-leave-active{transition:transform var(--t-slow) var(--ease-out),opacity var(--t-slow) var(--ease-out)}
+.push-enter-from{transform:translateX(36%);opacity:0}
+.push-leave-to{transform:translateX(-14%);opacity:0}
+.pop-enter-from{transform:translateX(-14%);opacity:0}
+.pop-leave-to{transform:translateX(36%);opacity:0}
+.fade-enter-active,.fade-leave-active{transition:opacity var(--t-mid) var(--ease),transform var(--t-mid) var(--ease)}
+.fade-enter-from,.fade-leave-to{opacity:0;transform:translateY(6px)}
+/* 列表依次出现 */
+.rise{animation:rise var(--t-slow) var(--ease-out) both;animation-delay:calc(var(--i,0) * 45ms)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+/* 底部弹层 */
+.sheet-enter-active,.sheet-leave-active{transition:opacity var(--t-mid) var(--ease)}
+.sheet-enter-active .sheet,.sheet-leave-active .sheet{transition:transform var(--t-slow) var(--ease-out)}
+.sheet-enter-from,.sheet-leave-to{opacity:0}
+.sheet-enter-from .sheet,.sheet-leave-to .sheet{transform:translateY(100%)}
+/* 折叠展开 */
+.grow-enter-active,.grow-leave-active{transition:opacity var(--t-mid),transform var(--t-mid) var(--ease-out)}
+.grow-enter-from,.grow-leave-to{opacity:0;transform:translateY(-6px)}
+/* 新消息、新帖子 */
+.item-enter-active{transition:opacity var(--t-slow) var(--ease-out),transform var(--t-slow) var(--ease-out)}
+.item-enter-from{opacity:0;transform:translateY(-8px) scale(.98)}
+.skeleton{background:linear-gradient(90deg,var(--sunk) 25%,var(--line) 50%,var(--sunk) 75%);background-size:200% 100%;animation:shimmer 1.3s linear infinite;border-radius:10px}
+@keyframes shimmer{to{background-position:-200% 0}}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}
+}

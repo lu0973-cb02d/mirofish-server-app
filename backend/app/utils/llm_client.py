@@ -95,11 +95,16 @@ class LLMClient:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        model: Optional[str] = None
+        model: Optional[str] = None,
+        task: Optional[str] = None,
     ):
-        self.api_key = api_key or Config.LLM_API_KEY
-        self.base_url = base_url or Config.LLM_BASE_URL
-        self.model = model or Config.LLM_MODEL_NAME
+        # ``task`` picks the model order of one kind of work (see Config.llm_for).
+        defaults = Config.llm_for(task) if task else {
+            'api_key': Config.LLM_API_KEY, 'base_url': Config.LLM_BASE_URL, 'model': Config.LLM_MODEL_NAME}
+        self.task = task
+        self.api_key = api_key or defaults['api_key']
+        self.base_url = base_url or defaults['base_url']
+        self.model = model or defaults['model']
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")

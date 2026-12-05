@@ -46,10 +46,20 @@ def test_revision_never_decrypts_and_ignores_unselected_or_display_only_changes(
     assert "key_enc" not in json.dumps(store.public())
 
 
+@pytest.mark.parametrize("change", [
+    {"base_url": "https://changed.invalid/v1"}, {"model": "different-model"},
+    {"key": "different-fixture-model-key"},
+])
+def test_revision_ignores_model_changes_served_live_by_the_router(selected, change):
+    # The engine only knows the local model router; models, keys and orders change there live.
+    original = selected.store.runtime_revision()
+    selected.store.save_model({"id": selected.model["id"], **change})
+    other = selected.store.save_model({"name": "Backup", "base_url": "https://b.invalid/v1", "model": "b", "key": "b-key"})
+    selected.store.save_routing({"default": [{"source": other["id"]}, {"source": selected.model["id"]}]})
+    assert selected.store.runtime_revision() == original
+
+
 @pytest.mark.parametrize(("kind", "change"), [
-    ("model", {"base_url": "https://changed.invalid/v1"}),
-    ("model", {"model": "different-model"}),
-    ("model", {"key": "different-fixture-model-key"}),
     ("zep", {"key": "different-fixture-zep-key"}),
     ("zep", {"group": "different-group"}),
 ])
@@ -64,7 +74,7 @@ def test_revision_covers_selected_runtime_inputs(selected, kind, change):
 
 def test_selection_rejects_stale_revision_before_decrypting(selected, monkeypatch):
     stale = selected.store.runtime_revision()
-    selected.store.save_model({"id": selected.model["id"], "model": "new-model"})
+    selected.store.save_zep({"id": selected.zep["id"], "group": "new-group"})
     monkeypatch.setattr(selected.store.codec, "decrypt", lambda *_: (_ for _ in ()).throw(AssertionError("must not decrypt")))
     with pytest.raises(ConfigError, match="已变化"):
         selected.store.runtime_selection(expected_revision=stale)
@@ -76,7 +86,7 @@ def engine_case(selected, monkeypatch):
     engine.instance = "fixture-instance"
     engine.pid = 1234
     old_revision = selected.store.runtime_revision()
-    selected.store.save_model({"id": selected.model["id"], "model": "new-model"})
+    selected.store.save_zep({"id": selected.zep["id"], "group": "new-group"})
     target = selected.store.runtime_revision()
     health = {"service": "MiroFish Backend", "studio_instance": engine.instance,
               "runtime_revision": old_revision, "busy": False}
@@ -90,7 +100,8 @@ def test_lost_apply_reply_is_success_when_health_confirms_committed_revision(eng
     case = engine_case
     def request(method, path, **kwargs):
         assert method == "POST" and path == "/api/studio/apply-config"
-        assert kwargs["json"] == {"expected_revision": case.target}
+        assert kwargs["json"]["expected_revision"] == case.target
+        assert set(kwargs["json"]) == {"expected_revision", "gateway"}  # model router address + token
         case.health["runtime_revision"] = case.target
         raise httpx.ReadTimeout("fixture-secret-in-transport-error")
     monkeypatch.setattr(case.engine, "request", request)
@@ -184,7 +195,7 @@ def backend_case(selected, monkeypatch):
                                         "LLM_BASE_URL": "https://old.invalid/v1", "LLM_MODEL_NAME": "old-model",
                                         "ZEP_API_KEY": "old-zep-fixture"})
     tasks = []
-    runner = types.SimpleNamespace(register_cleanup=lambda: None, _run_states={}, _processes={})
+    runner = types.SimpleNamespace(register_cleanup=lambda: None, reconcile_stale_environments=lambda: [], _run_states={}, _processes={})
     for name in ("utils", "services", "models"):
         module = types.ModuleType(prefix + "." + name)
         module.__path__ = []
@@ -232,7 +243,7 @@ def test_backend_applies_only_matching_atomic_selection_and_reports_revision(bac
     assert case.runtime.health_snapshot()["runtime_revision"] == revision
     assert case.config.LLM_MODEL_NAME == "old-model"
     assert "revision-model-fixture-key" not in str(result)
-    case.selected.store.save_model({"id": case.selected.model["id"], "model": "changed-after-request"})
+    case.selected.store.save_zep({"id": case.selected.zep["id"], "group": "changed-after-request"})
     with pytest.raises(ConfigError):
         case.runtime.apply_selected_config(expected_revision=revision)
     assert case.config.LLM_MODEL_NAME == "old-model"
@@ -307,3 +318,18 @@ def test_backend_redaction_failure_is_closed_and_nonstudio_behavior_is_unchanged
     case.environ.pop("MIROFISH_STUDIO_ROOT")
     legacy = client.get("/fixture-error")
     assert legacy.status_code == 200 and legacy.json["error"] == "fixture-credential-should-not-escape"
+
+
+def test_backend_router_mode_gets_only_the_router_address_and_token(backend_case):
+    case = backend_case
+    revision = case.selected.store.runtime_revision()
+    gateway = {"base_url": "http://127.0.0.1:47001/v1", "root_url": "http://127.0.0.1:47001", "token": "r" * 64}
+    result = case.runtime.apply_selected_config(expected_revision=revision, gateway=gateway)
+    assert result["runtime_revision"] == revision
+    assert case.config.LLM_API_KEY == "r" * 64 and case.config.LLM_BASE_URL == gateway["base_url"]
+    assert case.config.LLM_MODEL_NAME == "mirofish-auto"
+    assert case.environ["MIROFISH_LLM_ROUTER"] == gateway["root_url"]
+    assert "revision-model-fixture-key" not in str(case.environ)
+    with pytest.raises(ValueError, match="模型路由"):
+        case.runtime.apply_selected_config(expected_revision=revision,
+                                           gateway={**gateway, "root_url": "http://evil.invalid"})

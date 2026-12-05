@@ -77,7 +77,7 @@ class GraphBuilderService:
         text: str,
         ontology: Dict[str, Any],
         graph_name: str = "MiroFish Graph",
-        chunk_size: int = 500,
+        chunk_size: int = Config.DEFAULT_CHUNK_SIZE,
         chunk_overlap: int = 50,
         batch_size: int = 350
     ) -> str:

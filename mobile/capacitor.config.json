@@ -1,0 +1,8 @@
+{
+  "appId": "io.mirofish.studio",
+  "appName": "MiroFish",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" },
+  "plugins": { "StatusBar": { "overlaysWebView": true } }
+}

@@ -16,7 +16,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
-from .config_store import ConfigStore
+from .config_store import ConfigStore, _key_hint, _text
 from . import connectivity
 from .engine import ConfigApplyUncertain, EngineError, EngineManager
 
@@ -93,6 +93,35 @@ def create_app(root=None, store=None, engine=None, port=3888):
     backup_lock = threading.Lock()
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://{x}" for x in allowed_hosts}
+    # Server mode for the mobile app: reached only through the TLS proxy,
+    # every API call needs a login token, the desktop web UI is not served.
+    remote = os.environ.get("MIROFISH_REMOTE") == "1"
+    app_origins: set[str] = set()
+    auth = None
+    if remote:
+        from .remote_auth import AuthError, RemoteAuth
+        auth = RemoteAuth(data_root)
+        app.config["STUDIO_REMOTE_AUTH"] = auth
+        allowed_hosts |= {h.strip() for h in os.environ.get("MIROFISH_PUBLIC_HOSTS", "").split(",") if h.strip()}
+        app_origins = {o.strip() for o in os.environ.get(
+            "MIROFISH_APP_ORIGINS", "https://localhost,http://localhost,capacitor://localhost").split(",") if o.strip()}
+        allowed_origins |= app_origins
+
+    def gateway_token():
+        return getattr(getattr(engine, "gateway", None), "token", "") or ""
+
+    def sync_gateway():
+        """Push the latest Vertex keys to the local gateway; never blocks or fails a request."""
+        sync = getattr(engine, "sync_vertex_gateway", None)
+        if sync is None:
+            return
+        try:
+            sync()
+        except Exception as error:
+            logging.getLogger("studio").warning("Vertex gateway sync failed: %s", type(error).__name__)
+
+    def client_ip():
+        return request.headers.get("X-Real-IP") or request.remote_addr or "?"
 
     def ok(data=None):
         return jsonify(success=True, data=data)
@@ -110,6 +139,14 @@ def create_app(root=None, store=None, engine=None, port=3888):
         origin = request.headers.get("Origin")
         if origin and origin not in allowed_origins:
             return jsonify(success=False, error="不允许其他网站访问本地配置。"), 403
+        if remote:
+            if request.method == "OPTIONS":
+                return Response(status=204)
+            if request.path.startswith(("/studio-api/", "/api/")) and request.path != "/studio-api/auth/login":
+                if not auth.check(request.headers.get("Authorization")):
+                    return jsonify(success=False, error="登录已失效，请重新登录。", code="auth"), 401
+            elif request.path != "/studio-health" and not request.path.startswith("/studio-api/"):
+                return jsonify(success=False, error="接口不存在。"), 404
         if request.path.startswith("/studio-api/"):
             if request.headers.get("X-MiroFish-Studio") != "1":
                 return jsonify(success=False, error="请从工作台操作。"), 403
@@ -124,6 +161,13 @@ def create_app(root=None, store=None, engine=None, port=3888):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
+        origin = request.headers.get("Origin")
+        if remote and origin in app_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-MiroFish-Studio"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            response.headers["Access-Control-Max-Age"] = "7200"   # 浏览器最多缓存 2 小时，减少预检往返
         if request.path.startswith(("/studio-api/", "/api/")):
             response.headers["Cache-Control"] = "no-store"
             if response.is_json:
@@ -131,7 +175,8 @@ def create_app(root=None, store=None, engine=None, port=3888):
                 data = response.get_json()
                 error_response = response.status_code >= 400 or (isinstance(data, dict) and data.get("success") is False)
                 response.set_data(app.json.dumps(redact_payload(data, root=root,
-                    extra_secrets=(getattr(engine, "token", ""),), strip_sensitive_fields=error_response)))
+                    extra_secrets=(getattr(engine, "token", ""), gateway_token()),
+                    strip_sensitive_fields=error_response)))
         return response
 
     @app.errorhandler(Exception)
@@ -144,6 +189,24 @@ def create_app(root=None, store=None, engine=None, port=3888):
         # to the browser or a plaintext diagnostic log.
         logging.getLogger("studio").error("Operation failed: %s", type(error).__name__)
         return jsonify(success=False, error="操作未完成，请检查配置或稍后重试。"), 500
+
+    if remote:
+        @app.post("/studio-api/auth/login")
+        def auth_login():
+            data = request.get_json(silent=True) or {}
+            try:
+                return ok(auth.login(data.get("password", ""), client_ip(), data.get("device", "")))
+            except AuthError as error:
+                return jsonify(success=False, error=str(error), code="auth"), error.status
+
+        @app.post("/studio-api/auth/logout")
+        def auth_logout():
+            auth.logout(request.headers.get("Authorization"))
+            return ok({"message": "已退出登录。"})
+
+        @app.get("/studio-api/auth/me")
+        def auth_me():
+            return ok({"remote": True})
 
     @app.get("/studio-health")
     def health():
@@ -160,6 +223,9 @@ def create_app(root=None, store=None, engine=None, port=3888):
         records = record_inventory(data_root)
         current = next((m for m in cfg["models"] if m["id"] == cfg["active_model_id"]), {})
         current_zep = next((m for m in cfg["zep"] if m["id"] == cfg["active_zep_id"]), {})
+        vertex_pool = None
+        if current.get("provider") == "vertex":
+            vertex_pool = getattr(engine, "vertex_health", lambda: [])()
         pool_health = {}
         try:
             from .zep_pool import get_health
@@ -168,7 +234,9 @@ def create_app(root=None, store=None, engine=None, port=3888):
             pass
         return ok({"version": VERSION, "engine": state,
             "counts": {k: len(v) for k, v in records.items()},
-            "active_model": {k: current.get(k, "") for k in ("name", "model", "base_url")},
+            "active_model": {k: current.get(k, "") for k in ("name", "model", "base_url", "provider")},
+            "vertex_pool": vertex_pool,
+            "router": getattr(engine, "router_health", lambda: None)(),
             "zep": {"active_name": current_zep.get("name", "未配置"), "auto_rotate": cfg["auto_zep"],
                     "available": sum(bool(z.get("enabled") and z.get("has_key")) for z in cfg["zep"]),
                     "total": len(cfg["zep"]), "health": pool_health},
@@ -194,14 +262,25 @@ def create_app(root=None, store=None, engine=None, port=3888):
             except Exception:
                 store._restore(before)
                 raise
+            finally:
+                sync_gateway()
             return ok(result)
+
+    @app.post("/studio-api/routing")
+    def save_routing():
+        """Default order plus per-work orders. Applies live: the router reads it on the next call."""
+        result = store.save_routing(payload())
+        sync_gateway()
+        return ok(result)
 
     @app.delete("/studio-api/models/<identifier>")
     def delete_model(identifier):
         with engine.lock:
             if identifier == store.public()["active_model_id"] and engine.status().get("healthy"):
                 raise EngineError("当前模型正被引擎使用，请先切换预设或停止引擎。")
-            return ok(store.delete_model(identifier))
+            deleted = store.delete_model(identifier)
+            sync_gateway()
+            return ok(deleted)
 
     @app.post("/studio-api/models/<identifier>/activate")
     def activate_model(identifier):
@@ -217,7 +296,42 @@ def create_app(root=None, store=None, engine=None, port=3888):
             except Exception:
                 store._restore(before)
                 raise
+            finally:
+                sync_gateway()
             return ok(result)
+
+    def draft_provider(data):
+        if data.get("id"):
+            saved = next((m for m in store.public()["models"] if m["id"] == data["id"]), None)
+            return saved["provider"] if saved else "openai"
+        return data.get("provider", "openai")
+
+    def vertex_test_profile(data):
+        """Saved keys (enabled, or the ones named in key_ids) plus unsaved add_keys, in memory only."""
+        saved = None
+        if data.get("id"):
+            saved = store.vertex_runtime(data["id"], only_enabled_keys=False, require_enabled=False)
+            if saved is None:
+                raise ValueError("所选配置不是 Vertex 配置，或已不存在。")
+        wanted = data.get("key_ids")
+        if wanted is not None and (not isinstance(wanted, list) or any(not isinstance(v, str) for v in wanted)):
+            raise ValueError("key_ids 必须是密钥编号列表。")
+        keys = [{"id": k["id"], "key": k["key"], "key_hint": k["key_hint"]} for k in (saved["keys"] if saved else [])
+                if (k["id"] in wanted if wanted is not None else k["enabled"])]
+        extra = data.get("add_keys", [])
+        if not isinstance(extra, list):
+            raise ValueError("add_keys 必须是密钥列表。")
+        extra = [_text(v, "API Key", maximum=16384, empty=False) for v in extra]
+        if isinstance(data.get("key"), str) and data["key"].strip():
+            extra.append(data["key"].strip())
+        known = {k["key"] for k in keys}
+        for raw in extra:
+            if raw not in known:
+                known.add(raw)
+                keys.append({"id": f"draft_{len(keys) + 1}", "key": raw, "key_hint": _key_hint(raw)})
+        pick = lambda field, default: data[field] if field in data else (saved or {}).get(default, "")
+        return {"model": pick("model", "model"), "vertex_project": pick("vertex_project", "project"),
+                "vertex_location": pick("vertex_location", "location") or "global", "keys": keys}
 
     def model_draft():
         data = payload()
@@ -231,10 +345,19 @@ def create_app(root=None, store=None, engine=None, port=3888):
 
     @app.post("/studio-api/models/discover")
     def discover_models():
+        if draft_provider(payload()) == "vertex":
+            try:
+                keys = [k["key"] for k in vertex_test_profile(payload()).get("keys", [])]
+            except ValueError:  # ConfigError is a ValueError
+                keys = []
+            return ok(connectivity.discover_vertex_models(keys))  # upstream first, built-in fallback
         return ok(connectivity.discover_models(model_draft()))
 
     @app.post("/studio-api/models/test")
     def test_model():
+        data = payload()
+        if draft_provider(data) == "vertex":
+            return ok(connectivity.test_vertex(vertex_test_profile(data)))
         return ok(connectivity.test_model(model_draft()))
 
     @app.post("/studio-api/zep")
@@ -311,6 +434,8 @@ def create_app(root=None, store=None, engine=None, port=3888):
     @app.post("/studio-api/quit")
     def quit_studio():
         shutdown = app.config.get("STUDIO_SHUTDOWN")
+        if remote:
+            raise EngineError("服务器上的工作台由系统服务管理，不能从手机退出。可以停止推演引擎。")
         if shutdown is None:
             raise EngineError("当前启动方式不支持退出，请先停止引擎。")
         engine.stop()
@@ -429,6 +554,11 @@ def main():
     app = create_app(port=args.port)
     server = make_server("127.0.0.1", args.port, app, threaded=True)
     app.config["STUDIO_SHUTDOWN"] = server.shutdown
+    # Bring the Vertex gateway up before any engine start when a Vertex model is active.
+    try:
+        app.config["STUDIO_ENGINE"].sync_vertex_gateway()
+    except Exception as error:
+        logging.getLogger("studio").warning("Vertex gateway start deferred: %s", type(error).__name__)
     if not args.no_auto_start:
         def auto_start():
             try:

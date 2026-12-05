@@ -8,7 +8,8 @@ from typing import Any
 
 import httpx
 
-from .config_store import ConfigError, normalize_base_url
+from .config_store import (VERTEX_MODEL_CANDIDATES, VERTEX_MODEL_PATTERN, VERTEX_NON_CHAT, ConfigError,
+                           normalize_base_url)
 
 
 _TIMEOUT = httpx.Timeout(40.0, connect=12.0, pool=5.0, write=10.0)
@@ -173,3 +174,123 @@ def test_zep(profile: dict) -> dict:
         return _result(started, ok=True, status=status, message="Zep 连接成功，密钥可读取当前项目。")
     except Exception as error:
         return _result(started, ok=False, status=status, message=_exception_message(error))
+
+
+VERTEX_LIST_URL = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models"
+
+
+def _vertex_get(url: str, key: str, params: dict) -> tuple[int, Any]:
+    """One bounded GET to Vertex; the key travels only in a header."""
+    headers = {"Accept": "application/json", "User-Agent": "MiroFish-Studio/1", "x-goog-api-key": key}
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
+        response = client.get(url, headers=headers, params=params)
+        if len(response.content) > _MAX_RESPONSE:
+            raise ValueError("response_limit")
+        try:
+            return response.status_code, response.json()
+        except (ValueError, UnicodeError):
+            return response.status_code, None
+
+
+def discover_vertex_models(keys: list[str] | None = None) -> dict:
+    """List Gemini models from Google first; fall back to built-in suggestions.
+
+    Express-mode keys are documented as valid only for generateContent, so the
+    upstream list may be refused. The result says which source was used
+    (``source``: "upstream" or "builtin").
+    """
+    started = time.monotonic()
+    fallback_note = "列表按谷歌 2026-11-29 的官方模型页整理。"
+    status = None
+    for key in [k for k in (keys or []) if isinstance(k, str) and k.strip()][:2]:
+        try:
+            found, token, pages = set(), None, 0
+            while pages < 5:
+                params = {"pageSize": 200, "listAllVersions": "false"}
+                if token:
+                    params["pageToken"] = token
+                status, payload = _vertex_get(VERTEX_LIST_URL, key.strip(), params)
+                if not (200 <= status < 300 and isinstance(payload, dict)):
+                    break
+                for item in payload.get("publisherModels", []) or []:
+                    name = str(item.get("name", "")).rsplit("/", 1)[-1] if isinstance(item, dict) else ""
+                    if VERTEX_MODEL_PATTERN.fullmatch(name) and not VERTEX_NON_CHAT.search(name):
+                        found.add(name)
+                token, pages = payload.get("nextPageToken"), pages + 1
+                if not token:
+                    break
+            if found:
+                return _result(started, ok=True, status=status, source="upstream",
+                               models=sorted(found, reverse=True),
+                               message=f"已从谷歌获取 {len(found)} 个 Gemini 模型。")
+        except Exception:
+            status = status or None
+    reason = f"谷歌没有返回模型列表（HTTP {status}），" if status else ("没有可用的 key，" if not keys else "连不上谷歌，")
+    return _result(started, ok=True, status=status, source="builtin", models=list(VERTEX_MODEL_CANDIDATES),
+                   message=reason + "已显示内置常用 Gemini 模型；" + fallback_note)
+
+
+def _vertex_post(url: str, key: str, payload: dict) -> tuple[int, Any]:
+    """One bounded Vertex generateContent call; the key travels only in a header."""
+    headers = {"Accept": "application/json", "Content-Type": "application/json",
+               "User-Agent": "MiroFish-Studio/1", "x-goog-api-key": key}
+    started = time.monotonic()
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
+        with client.stream("POST", url, headers=headers, json=payload) as response:
+            chunks = bytearray()
+            for chunk in response.iter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > _MAX_RESPONSE or time.monotonic() - started > 60:
+                    raise ValueError("response_limit")
+            try:
+                return response.status_code, json.loads(chunks)
+            except (ValueError, UnicodeError):
+                return response.status_code, None
+
+
+def test_vertex(profile: dict) -> dict:
+    """Send one tiny generateContent per key.
+
+    ``profile``: model, vertex_project, vertex_location and ``keys`` = [{id, key, key_hint}].
+    Returns the usual ``ok/status/message/latency_ms`` plus ``results`` =
+    [{id, key_hint, ok, status, message}] (``ok`` is true only if every tested key worked).
+    """
+    from .vertex_gateway import classify_error, vertex_url
+
+    started = time.monotonic()
+    try:
+        model = profile.get("model", "")
+        if not isinstance(model, str) or not VERTEX_MODEL_PATTERN.fullmatch(model.strip()):
+            raise ConfigError("Vertex 只能使用 Gemini 系列模型。")
+        keys = [entry for entry in profile.get("keys", []) if isinstance(entry, dict) and entry.get("key")]
+        if not keys:
+            raise ConfigError("请先添加并启用至少一把 Vertex API Key。")
+        url = vertex_url(model.strip(), profile.get("vertex_project") or "",
+                         profile.get("vertex_location") or "global")
+    except Exception as error:
+        return _result(started, ok=False, status=None, message=_exception_message(error), results=[])
+    request = {"contents": [{"role": "user", "parts": [{"text": "Reply OK."}]}],
+               "generationConfig": {"maxOutputTokens": 16}}
+    results = []
+    for entry in keys:
+        item_started, status = time.monotonic(), None
+        item = {"id": entry.get("id", ""), "key_hint": entry.get("key_hint", ""), "ok": False}
+        try:
+            status, payload = _vertex_post(url, entry["key"], request)
+            kind = classify_error(status, payload)
+            if 200 <= status < 300 and isinstance(payload, dict):
+                item.update(ok=True, message="连接成功，密钥可调用该模型。")
+            else:
+                shown = {"rate": 429, "auth": 403 if status == 403 else 401,
+                         "server": 500}.get(kind, status)
+                item["message"] = _failure(shown)
+        except Exception as error:
+            item["message"] = _exception_message(error)
+        item.update(status=status, latency_ms=round((time.monotonic() - item_started) * 1000))
+        results.append(item)
+    working = sum(item["ok"] for item in results)
+    failed = next((item for item in results if not item["ok"]), None)
+    message = (f"{working} 把密钥全部可用。" if failed is None
+               else f"{working}/{len(results)} 把密钥可用，请查看每把密钥的结果。")
+    return _result(started, ok=failed is None, status=failed["status"] if failed else results[0]["status"],
+                   message=message, results=results)

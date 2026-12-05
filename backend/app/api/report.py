@@ -678,7 +678,8 @@ def chat_with_report_agent():
         agent = ReportAgent(
             graph_id=graph_id,
             simulation_id=simulation_id,
-            simulation_requirement=simulation_requirement
+            simulation_requirement=simulation_requirement,
+            llm_task='chat'
         )
         
         result = agent.chat(message=message, chat_history=chat_history)
