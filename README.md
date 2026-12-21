@@ -1,16 +1,8 @@
-<!-- star-first-impression -->
-
-> **一句话了解这个项目**
->
-> 这是 MiroFish 的个人衍生部署方案。它让你在自己的 Linux 服务器上运行推演引擎，并用 Android App 完成资料上传、图谱构建、推演、报告、对话和角色采访。
->
-> **适合** 想自己掌握数据、模型配置和部署环境的个人或小团队。项目不是上游 MiroFish 的官方发行版，使用前请先阅读部署和安全说明。
->
-> **最快开始** 先按下方部署步骤运行服务端，再构建 mobile/ 中的 Android App。欢迎反馈部署问题和可复现的功能缺陷。
-
 # MiroFish 服务器 + 手机 App
 
-[English overview](README_EN.md)
+[English overview](README_EN.md) · [独立工作区部署](deploy/workspace/README.md) · [已发布版本](https://github.com/lu0973-cb02d/mirofish-server-app/releases)
+
+开发版支持从浏览器管理工作区、用 Android 识别连接二维码、订阅推演结束提醒以及查看资源和模型用量。使用这些功能请从同一版本构建服务端和客户端。
 
 把 [MiroFish](https://github.com/666ghj/MiroFish)（群体智能推演引擎）部署到自己的 Linux 服务器上，用安卓手机远程完成整套推演：
 

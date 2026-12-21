@@ -1,4 +1,5 @@
 <script setup>
+import Operations from '../components/Operations.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post, logout, session } from '../api.js'
@@ -62,6 +63,7 @@ async function signOut() {
       </div>
     </div>
 
+    <Operations :info="status?.operations" />
     <div class="section-t">记录与账号</div>
     <div class="group">
       <button class="row" @click="router.push('/settings/backups')">

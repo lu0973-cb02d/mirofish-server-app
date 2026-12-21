@@ -1,9 +1,14 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { get, post } from '../api.js'
+import { alerts, get, post } from '../api.js'
 import { toast, confirmSheet, tick } from '../ui.js'
 import { readCache, writeCache } from '../cache.js'
+
+async function watchRun() {
+  try { await alerts.watch({ id: sid.value }); toast('已开启后台提醒，系统省电时可能延迟') }
+  catch (e) { toast(e.message, 'bad') }
+}
 
 const route = useRoute(), router = useRouter()
 const pid = route.params.projectId
@@ -188,6 +193,7 @@ const PILL = { wait: ['idle', '等待'], run: ['run', '进行中'], done: ['ok',
           <!-- 3 推演 -->
           <template v-if="i === 2">
             <template v-if="steps[2] === 'run'">
+              <button v-if="alerts" class="btn sm ghost" @click.stop="watchRun">推演结束时通知我</button>
               <p>信息流平台 {{ s.run.twitter_actions_count || 0 }} 个动作 · 社区论坛 {{ s.run.reddit_actions_count || 0 }} 个动作</p>
               <div class="bar"><i :style="{ width: pct(s.run.progress_percent) }"></i></div>
               <div class="row2" style="margin-top:10px"><button class="btn sm" style="flex:1" @click.stop="router.push(`/p/${pid}/feed/${sid}`)">看实时动态</button><button class="btn sm ghost" :disabled="busy === 'stop'" @click.stop="stopRun">停止</button></div>

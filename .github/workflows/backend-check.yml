@@ -48,3 +48,10 @@ jobs:
         run: |
           npm ci --prefix frontend
           npm --prefix frontend run build
+
+      - name: Verify workspace and mobile UI
+        run: |
+          MF_HOST=test.example MF_PORT=18101 docker compose -f deploy/workspace/compose.yaml config -q
+          npm ci --prefix mobile
+          npm --prefix mobile test
+          npm --prefix mobile run build
