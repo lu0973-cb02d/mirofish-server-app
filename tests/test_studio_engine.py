@@ -31,6 +31,7 @@ def test_health_from_another_instance_never_marks_ready(monkeypatch, tmp_path):
 
 
 def test_windows_venv_redirector_can_change_cwd(monkeypatch, tmp_path):
+    monkeypatch.setattr("local_studio.engine.os.name", "nt")
     engine = EngineManager(tmp_path, object())
     engine.pid, engine.created = 9876, 100
     process = SimpleNamespace(create_time=lambda: 100,
