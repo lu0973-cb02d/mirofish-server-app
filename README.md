@@ -10,6 +10,8 @@
 
 # MiroFish 服务器 + 手机 App
 
+[English overview](README_EN.md)
+
 把 [MiroFish](https://github.com/666ghj/MiroFish)（群体智能推演引擎）部署到自己的 Linux 服务器上，用安卓手机远程完成整套推演：
 
 上传资料 → 生成本体 → 构建图谱 → 准备推演环境 → 多智能体推演 → 生成分析报告 → 和报告助手对话、采访推演里的角色。
