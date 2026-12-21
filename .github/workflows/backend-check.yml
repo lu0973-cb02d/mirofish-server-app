@@ -1,0 +1,50 @@
+name: Backend checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install locked backend dependencies
+        run: uv sync --project backend --frozen
+
+      - name: Run backend tests
+        run: uv run --project backend --frozen python -m pytest -q
+
+      - name: Audit release contents
+        run: python scripts/audit-release.py
+
+      - name: Build frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install and build frontend
+        run: |
+          npm ci --prefix frontend
+          npm --prefix frontend run build
