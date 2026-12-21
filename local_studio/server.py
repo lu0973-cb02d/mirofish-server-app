@@ -106,6 +106,8 @@ def create_app(root=None, store=None, engine=None, port=3888):
         app_origins = {o.strip() for o in os.environ.get(
             "MIROFISH_APP_ORIGINS", "https://localhost,http://localhost,capacitor://localhost").split(",") if o.strip()}
         allowed_origins |= app_origins
+        allowed_origins.update("https://" + host for host in allowed_hosts
+                               if host in os.environ.get("MIROFISH_PUBLIC_HOSTS", "").split(","))
 
     def gateway_token():
         return getattr(getattr(engine, "gateway", None), "token", "") or ""
@@ -218,6 +220,7 @@ def create_app(root=None, store=None, engine=None, port=3888):
 
     @app.get("/studio-api/status")
     def status():
+        from .operations import snapshot
         cfg = store.public()
         state = engine.status()
         records = record_inventory(data_root)
@@ -232,7 +235,7 @@ def create_app(root=None, store=None, engine=None, port=3888):
             pool_health = get_health(data_root)
         except (ImportError, OSError, ValueError):
             pass
-        return ok({"version": VERSION, "engine": state,
+        return ok({"version": VERSION, "engine": state, "operations": snapshot(data_root),
             "counts": {k: len(v) for k, v in records.items()},
             "active_model": {k: current.get(k, "") for k in ("name", "model", "base_url", "provider")},
             "vertex_pool": vertex_pool,

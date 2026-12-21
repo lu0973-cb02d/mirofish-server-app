@@ -1,0 +1,15 @@
+**
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/**
+!backend/scripts/**
+!backend/run.py
+!local_studio/**
+!locales/**
+!mobile/package*.json
+!mobile/index.html
+!mobile/vite.config.js
+!mobile/src/**
+**/__pycache__
+**/*.pyc
+**/.env*

@@ -351,6 +351,13 @@ class ModelRouter:
                                          "skipped": [name for name, _ in failures]}
                 if failures:
                     log.info("Model router %s: answered by %s after %d failure(s)", route, source["name"], len(failures))
+                if self._state_file:
+                    from .operations import record
+                    import sqlite3
+                    try:
+                        record(self._state_file.parent, entry["model"], payload.get("usage"))
+                    except (sqlite3.Error, OSError):
+                        log.warning("Could not persist model usage")
                 return 200, payload, None
             failures.append((source["name"], FAILURE_LABELS.get(kind, kind)))
             log.warning("Model router %s: %s %s, trying next", route, source["name"], FAILURE_LABELS.get(kind, kind))

@@ -1,5 +1,8 @@
 // 和服务器通信。登录凭证存在手机本地（Capacitor Preferences），密码不保存。
 import { Preferences } from '@capacitor/preferences'
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { endpoint } from './pair.js'
+export const alerts = Capacitor.getPlatform() === 'android' ? registerPlugin('RunAlerts') : null
 import { reactive } from 'vue'
 import { clearCache } from './cache.js'
 
@@ -15,7 +18,7 @@ export function normalizeServer(input) {
 export async function loadSession() {
   const [srv, tok] = await Promise.all([Preferences.get({ key: 'server' }), Preferences.get({ key: 'session' })])
   // 默认地址只在本机打包时从 mobile/.env.local 的 VITE_DEFAULT_SERVER 读取，不写进代码仓库
-  session.server = srv.value || normalizeServer(import.meta.env.VITE_DEFAULT_SERVER || '')
+  session.server = Capacitor.isNativePlatform() ? (srv.value || normalizeServer(import.meta.env.VITE_DEFAULT_SERVER || '')) : location.origin
   session.token = tok.value || ''
   session.ready = true
 }
@@ -67,7 +70,8 @@ export const post = (p, body, o) => request(p, { ...o, method: 'POST', body })
 export const del = (p, o) => request(p, { ...o, method: 'DELETE' })
 
 export async function login(server, password) {
-  session.server = normalizeServer(server)
+  session.server = endpoint(normalizeServer(server))
+  session.token = ''
   const data = await request('/studio-api/auth/login', { method: 'POST', body: { password, device: 'Android' }, timeout: 20000 })
   session.token = data.session
   clearCache()
@@ -75,6 +79,7 @@ export async function login(server, password) {
 }
 
 export async function logout() {
+  if (alerts) await alerts.cancel().catch(() => {})
   try { await post('/studio-api/auth/logout', {}) } catch { /* 本地照样退出 */ }
   session.token = ''
   clearCache()
