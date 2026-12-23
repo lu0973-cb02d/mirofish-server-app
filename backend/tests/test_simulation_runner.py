@@ -79,6 +79,14 @@ def _restart(engine):
         getattr(SimulationRunner, name).clear()
 
 
+def _everything_released(timeout=10):
+    """The result is out a moment before the thread that followed the run has put its things away."""
+    deadline = time.monotonic() + timeout
+    while SimulationRunner._monitor_threads and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not SimulationRunner._processes and not SimulationRunner._monitor_threads
+
+
 # ---- running ---------------------------------------------------------------
 
 def test_a_run_completes_and_stays_open_for_interviews(engine):
@@ -240,7 +248,7 @@ def test_a_crash_keeps_the_finished_rounds_and_explains_itself(engine, monkeypat
     state = engine.wait("stopped")
     assert state.current_round == 2 and "退出码 3" in state.error
     assert "stub crashing on request" in state.error_detail
-    assert not SimulationRunner._processes
+    assert _everything_released()
 
 
 def test_a_crash_before_the_first_round_is_a_failure(engine, monkeypatch, tmp_path):

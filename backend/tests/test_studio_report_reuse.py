@@ -5,6 +5,7 @@ from flask import Flask
 
 from app.api import report as api
 from app.services import report_jobs as jobs
+from app.utils.zep_lifecycle import get_graph_readers
 
 
 @pytest.mark.parametrize('force', [False, True])
@@ -74,3 +75,29 @@ def test_a_written_report_stays_written_when_its_task_cannot_be_saved(monkeypatc
         update_task=lambda *_, **__: None, complete_task=full, fail_task=lambda *_: None))
     jobs._write('t', 'r', 's', 'g', '问题', 'zh')
     assert jobs.ReportManager.get_report('r').status == jobs.ReportStatus.COMPLETED
+
+
+@pytest.mark.parametrize('ending', ['written', 'given up', 'crashed'])
+def test_once_the_task_has_ended_nothing_is_in_the_way_of_a_new_run(monkeypatch, tmp_path, ending):
+    status = jobs.ReportStatus.COMPLETED if ending == 'written' else jobs.ReportStatus.FAILED
+    seen = []
+
+    def write(**_):
+        if ending == 'crashed':
+            raise ValueError('没有密钥')
+        return jobs.Report(report_id='r', simulation_id='s', graph_id='g', simulation_requirement='问题',
+                           status=status, created_at='2026-01-01T00:00:00')
+
+    def ended(*_, **__):
+        seen.append((get_graph_readers('g'), jobs.ReportManager.get_report('r').status))
+
+    monkeypatch.setattr(jobs.ReportManager, 'REPORTS_DIR', str(tmp_path))
+    jobs.ReportManager.save_report(jobs.Report(
+        report_id='r', simulation_id='s', graph_id='g', simulation_requirement='问题',
+        status=jobs.ReportStatus.PENDING, created_at='2026-01-01T00:00:00'))
+    monkeypatch.setattr(jobs, 'ReportAgent', lambda **_: SimpleNamespace(generate_report=write))
+    monkeypatch.setattr(jobs, 'TaskManager', lambda: SimpleNamespace(
+        update_task=lambda *_, **__: None, complete_task=ended, fail_task=ended))
+    jobs.register_graph_reader('g', 'r')
+    jobs._write('t', 'r', 's', 'g', '问题', 'zh')
+    assert seen == [([], status)]

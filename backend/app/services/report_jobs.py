@@ -109,16 +109,20 @@ def _fail(report_id: str, reason: str) -> None:
 
 
 def _write(task_id: str, report_id: str, simulation_id: str, graph_id: str, requirement: str, locale: str) -> None:
+    """The task ends last. Once it has, the simulation can be run again or the report continued."""
     set_locale(locale)
     tasks = TaskManager()
     try:
-        tasks.update_task(task_id, status=TaskStatus.PROCESSING, progress=0, message=t("api.initReportAgent"))
-        agent = ReportAgent(graph_id=graph_id, simulation_id=simulation_id, simulation_requirement=requirement)
-        report = agent.generate_report(
-            progress_callback=lambda stage, progress, message: tasks.update_task(
-                task_id, progress=progress, message=f"[{stage}] {message}"),
-            report_id=report_id)
-        ReportManager.save_report(report)
+        try:
+            tasks.update_task(task_id, status=TaskStatus.PROCESSING, progress=0, message=t("api.initReportAgent"))
+            agent = ReportAgent(graph_id=graph_id, simulation_id=simulation_id, simulation_requirement=requirement)
+            report = agent.generate_report(
+                progress_callback=lambda stage, progress, message: tasks.update_task(
+                    task_id, progress=progress, message=f"[{stage}] {message}"),
+                report_id=report_id)
+            ReportManager.save_report(report)
+        finally:
+            unregister_graph_reader(graph_id, report_id)
         if report.status == ReportStatus.COMPLETED:
             tasks.complete_task(task_id, result={
                 "report_id": report_id, "simulation_id": simulation_id, "status": "completed"})
@@ -126,7 +130,7 @@ def _write(task_id: str, report_id: str, simulation_id: str, graph_id: str, requ
             tasks.fail_task(task_id, report.error or t("api.reportGenerateFailed"))
     except Exception as error:
         logger.exception("报告生成失败: %s", report_id)
-        tasks.fail_task(task_id, explain_failure(error))
-        _fail(report_id, explain_failure(error))
-    finally:
-        unregister_graph_reader(graph_id, report_id)
+        try:
+            _fail(report_id, explain_failure(error))
+        finally:
+            tasks.fail_task(task_id, explain_failure(error))
