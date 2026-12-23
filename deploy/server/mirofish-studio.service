@@ -14,9 +14,13 @@ Environment=MIROFISH_DATA_ROOT=/var/lib/mirofish/data
 Environment=MIROFISH_VAULT_KEY_FILE=/var/lib/mirofish/vault/vault.key
 EnvironmentFile=/etc/mirofish/studio.env
 Environment=PYTHONUTF8=1
+# 推荐模型等下载内容放在数据目录里（代码目录只读，更新时也不用重下）
+Environment=HF_HOME=/var/lib/mirofish/huggingface
 ExecStart=/opt/mirofish/app/backend/.venv/bin/python -m local_studio.server --port 3888
 Restart=on-failure
 RestartSec=5
+# 停服务时给引擎和推演进程留出收尾保存的时间
+TimeoutStopSec=180
 # 只允许写自己的数据目录
 NoNewPrivileges=true
 ProtectSystem=strict

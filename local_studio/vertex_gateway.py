@@ -25,7 +25,8 @@ import httpx
 from werkzeug.serving import make_server
 from werkzeug.wrappers import Request, Response
 
-from .config_store import VERTEX_BASE_URL, VERTEX_MODEL_PATTERN, _key_hint
+from .config_store import (VERTEX_BASE_URL, VERTEX_LOCATION_PATTERN, VERTEX_MODEL_PATTERN,
+                           VERTEX_PROJECT_PATTERN, ConfigError, _key_hint)
 from .redaction import redact_text
 
 log = logging.getLogger("studio.vertex")
@@ -467,6 +468,12 @@ def stream_chunks(completion: dict, include_usage: bool = False) -> list[str]:
 def vertex_url(model: str, project: str = "", location: str = "global") -> str:
     """generateContent endpoint; API key goes into a header, never into the URL."""
     location = location or "global"
+    # Both end up in the host name or path that receives the key; unsaved test
+    # drafts reach here without having passed the config store's checks.
+    if not isinstance(location, str) or not VERTEX_LOCATION_PATTERN.fullmatch(location):
+        raise ConfigError("Vertex 区域格式不正确，例如 global 或 us-central1。")
+    if project and (not isinstance(project, str) or not VERTEX_PROJECT_PATTERN.fullmatch(project)):
+        raise ConfigError("Vertex 项目 ID 格式不正确。")
     if not project:
         return f"https://{VERTEX_HOST}/v1/publishers/google/models/{model}:generateContent"
     host = VERTEX_HOST if location == "global" else f"{location}-{VERTEX_HOST}"

@@ -326,3 +326,95 @@ def test_auto_thread_starts_once_and_releases_on_stop(tmp_path):
     assert auto._thread is first
     assert auto.stop(timeout=3)
     assert not first.is_alive() and auto.status()["enabled"] is False
+
+
+def auto_archives(root, count, **options):
+    records, _ = prepare(root)
+    auto = AutoBackup(root, **options)
+    names = []
+    for index in range(count):
+        (records / "project.json").write_text("data-" + "x" * index)
+        names.append(auto.run_once()["last_backup"])
+        os.utime(root / "record_backups" / names[-1], (1000 + index, 1000 + index))
+    return auto, names
+
+
+def test_auto_size_cap_drops_oldest_but_keeps_three_and_all_manual(tmp_path):
+    auto, names = auto_archives(tmp_path, 6)
+    folder = tmp_path / "record_backups"
+    manual = backup.create_backup(root=tmp_path)
+    auto.max_bytes = sum((folder / name).stat().st_size for name in names[-4:])
+    auto.run_once()
+    assert sorted(p.name for p in folder.glob("records-auto-*")) == sorted(names[-4:])
+    auto.max_bytes = 1
+    auto.run_once()
+    assert sorted(p.name for p in folder.glob("records-auto-*")) == sorted(names[-3:])
+    assert manual.exists()
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, 2048), ("5", 5), ("junk", 2048), ("0", 2048)])
+def test_auto_size_cap_comes_from_the_environment(tmp_path, monkeypatch, value, expected):
+    monkeypatch.delenv("MIROFISH_AUTOBACKUP_MAX_MB", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MIROFISH_AUTOBACKUP_MAX_MB", value)
+    assert AutoBackup(tmp_path).max_bytes == expected * 1024 * 1024
+
+
+def restore_copies(root, count=7):
+    folder = root / "record_backups"
+    folder.mkdir(exist_ok=True)
+    for index in range(count):
+        stamp = f"202001{index + 1:02d}-000000-{index:08x}"
+        (folder / f"records-pre-restore-{stamp}.zip").write_bytes(b"old")
+        (folder / f"before-restore-{stamp}").mkdir()
+        (folder / f"before-restore-{stamp}" / "project.json").write_text("old")
+        (folder / f"before-restore-{stamp}.zep_bindings.json").write_text("{}")
+    (folder / "records-manual-20200101-000000-00000000.zip").write_bytes(b"mine")
+    (folder / "before-restore-keep-this").mkdir()
+    return folder
+
+
+def restore_counts(folder):
+    stamped = [p for p in folder.glob("before-restore-2*") if p.is_dir()]
+    return (len(list(folder.glob("records-pre-restore-*.zip"))), len(stamped),
+            len(list(folder.glob("before-restore-*.zep_bindings.json"))))
+
+
+def test_successful_restore_keeps_five_of_each_protective_copy(tmp_path):
+    prepare(tmp_path)
+    path = backup.create_backup(root=tmp_path)
+    folder = restore_copies(tmp_path)
+    _, previous = backup.restore_backup(path, root=tmp_path)
+    assert restore_counts(folder) == (5, 5, 5)
+    assert previous.is_dir() and (folder / f"{previous.name}.zep_bindings.json").is_file()
+    assert not (folder / "before-restore-20200101-000000-00000000").exists()
+    assert (folder / "before-restore-keep-this").is_dir() and path.is_file()
+    assert (folder / "records-manual-20200101-000000-00000000.zip").is_file()
+
+
+def test_restoring_the_oldest_protective_copy_does_not_delete_it(tmp_path):
+    prepare(tmp_path)
+    source = backup.create_backup(root=tmp_path)
+    folder = restore_copies(tmp_path)
+    oldest = folder / "records-pre-restore-20190101-000000-00000000.zip"
+    oldest.write_bytes(source.read_bytes())
+    backup.restore_backup(oldest, root=tmp_path)
+    assert oldest.is_file() and len(list(folder.glob("records-pre-restore-*.zip"))) == 5
+
+
+def test_failed_restore_deletes_no_protective_copy(tmp_path, monkeypatch):
+    records, studio = prepare(tmp_path)
+    path = backup.create_backup(root=tmp_path)
+    folder = restore_copies(tmp_path)
+    original = backup.os.replace
+    def fail_mapping(source, destination):
+        if Path(destination) == studio / "zep_bindings.json":
+            raise OSError("simulated swap failure")
+        return original(source, destination)
+    monkeypatch.setattr(backup.os, "replace", fail_mapping)
+    with pytest.raises(OSError):
+        backup.restore_backup(path, root=tmp_path)
+    assert len(list(folder.glob("records-pre-restore-*.zip"))) == 7
+    assert len([p for p in folder.glob("before-restore-2*") if p.is_dir()]) == 7
+    # The failed attempt may add its own mapping copy; none of the older ones go.
+    assert len(list(folder.glob("before-restore-2020*.zep_bindings.json"))) == 7

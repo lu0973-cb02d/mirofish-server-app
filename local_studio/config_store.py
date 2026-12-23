@@ -240,6 +240,17 @@ def normalize_base_url(value: Any) -> str:
         raise ConfigError("请填写 http:// 或 https:// 开头的接口地址，不要包含账户、密码、查询参数或片段。") from None
 
 
+def require_new_key_for_new_endpoint(saved_url: Any, new_url: Any) -> None:
+    """A saved key only ever goes to the scheme, host and port it was saved for."""
+    def endpoint(value):
+        parsed = urlsplit(normalize_base_url(value))
+        port = parsed.port if parsed.port is not None else {"http": 80, "https": 443}[parsed.scheme]
+        return parsed.scheme, parsed.hostname.lower(), port
+
+    if endpoint(saved_url) != endpoint(new_url):
+        raise ConfigError("接口地址换了主机，请重新填写 API Key。已保存的密钥只会发给原来的地址。")
+
+
 def _key_hint(key: str) -> str:
     # Short test/local tokens must not be disclosed in their entirety.
     return "••••" + (key[-4:] if len(key) > 4 else "") if key else ""
@@ -639,6 +650,8 @@ class ConfigStore:
         key = _text(payload.get("key", ""), "API Key", maximum=16384)
         if clear_key and key:
             raise ConfigError("不能同时填写新密钥和清除密钥。")
+        if kind == "models" and previous.get("key_enc") and not key and not clear_key:
+            require_new_key_for_new_endpoint(previous["base_url"], result["base_url"])
         if clear_key:
             result.update(key_enc="", key_hint="")
         elif key:
