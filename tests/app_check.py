@@ -22,7 +22,6 @@ from app_stack import PASSWORD, PORT
 
 APP = "io.mirofish.studio"
 APK, CERTIFICATE, SHOTS = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-NAME = "教务改革"
 QUESTION = "推演这项教务改革在学生群体中的舆论走向。"
 MATERIAL = "某高校计划调整选课与考核制度。学生会收集了学生意见，周教授对方案作了说明，林岚等同学在论坛发帖表达关切。\n" * 8
 
@@ -247,14 +246,21 @@ def leave_and_end() -> None:
     until("进程结束", lambda: shell(f"am kill {APP}; pidof {APP} || echo 没有了", fails=True) == "没有了", 60)
 
 
-def main() -> None:
+def taken_along(log: list[str]) -> bool:
+    """App 最后一次被结束，是不是因为谷歌服务重启。
+
+    网页组件一直用着谷歌服务的字体，谷歌服务重启时系统会把 App 一起结束。模拟器刚开机时常有，和 App 无关。
+    """
+    ends = [line for line in log if re.search(rf"ActivityManager: Killing \d+:{APP}/", line)]
+    return bool(ends) and "in dying proc com.google.android.gms" in ends[-1]
+
+
+def main(name: str) -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     api = int(shell("getprop ro.build.version.sdk"))
     webview = re.search(r"Current WebView package.*?\((\S+), (\d+)", shell("dumpsys webviewupdate"))
     step(f"安卓 API {api}，{webview[1]} {webview[2]}")
     until("拿到 root", rooted, 60)
-    # 谷歌服务开机后不久会重启自己。网页组件用着它的字体，系统会把用到网页组件的 App 一起结束
-    shell("pm disable-user --user 0 com.google.android.gms", fails=True)
     adb("install", "-r", APK, timeout=180)
     shell("logcat -G 16M", fails=True)
     if int(webview[2]) < 87:
@@ -296,7 +302,7 @@ def main() -> None:
 
     step("新建推演")
     page.tap("a.plus")
-    page.fill("#nn", NAME)
+    page.fill("#nn", name)
     page.fill("#nq", QUESTION)
     page.tap("button", "粘贴文字")
     page.fill("textarea[rows='7']", MATERIAL)
@@ -307,7 +313,7 @@ def main() -> None:
     page.tap("a.plus")
     page.says("接着上次没写完的内容")
     page.says(f"{len(MATERIAL)} 字")
-    assert page.js("[document.querySelector('#nn').value, document.querySelector('#nq').value]") == [NAME, QUESTION]
+    assert page.js("[document.querySelector('#nn').value, document.querySelector('#nq').value]") == [name, QUESTION]
     shot("新建")
     page.tap("form > button")
     until("进入项目", lambda: page.js("location.hash").startswith("#/p/"), 90)
@@ -341,7 +347,7 @@ def main() -> None:
     told.shown = False
     message = until("报告写好的通知", told, 480)
     print(f"{time.monotonic() - begin:.0f} 秒后收到：{message}")
-    assert NAME in message, message
+    assert name in message, message
 
     step("点通知打开对应的项目")
     shell("cmd statusbar expand-notifications")
@@ -398,9 +404,9 @@ def main() -> None:
     shell("input keyevent KEYCODE_BACK")
     until("键盘收起", lambda: not bar("keyboard"))
     assert page.js("location.hash").startswith("#/chat/")
-    for name, hash_ in (("报告", "#/report/"), ("项目", project), ("首页", "#/")):
+    for place, hash_ in (("报告", "#/report/"), ("项目", project), ("首页", "#/")):
         shell("input keyevent KEYCODE_BACK")
-        until(f"退回{name}", lambda: page.js("location.hash").startswith(hash_), 10)
+        until(f"退回{place}", lambda: page.js("location.hash").startswith(hash_), 10)
         time.sleep(1)
     shell("input keyevent KEYCODE_BACK")
     until("回到桌面", lambda: APP not in re.search(r"ResumedActivity.*", shell("dumpsys activity activities"))[0])
@@ -409,15 +415,15 @@ def main() -> None:
     shell(f"am force-stop {APP}")
     open_app()
     page = Page()
-    page.says(NAME)
+    page.says(name)
     adb("reverse", "--remove", f"tcp:{PORT}")
     shell(f"am force-stop {APP}")
     open_app()
     page = Page()
-    page.says(NAME)
+    page.says(name)
     time.sleep(2)
     shot("断网")
-    page.tap(".rec")
+    page.tap(".rec", name)
     page.tap("button", "阅读报告")
     page.says("学生群体对改革持谨慎态度")
     shot("断网看报告")
@@ -448,11 +454,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except BaseException:
-        shot("失败时")
-        log = shell("logcat -d", fails=True).splitlines()
-        print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
-                         and "Handling local request" not in l][-200:]), flush=True)
-        raise
+    for project in ("教务改革", "再议教务改革"):
+        try:
+            main(project)
+            break
+        except BaseException:
+            shot("失败时")
+            log = shell("logcat -d", fails=True).splitlines()
+            print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
+                             and "Handling local request" not in l][-200:]), flush=True)
+            if project != "教务改革" or not taken_along(log):
+                raise
+            print("\n谷歌服务重启时系统连带结束了 App，从头再来一次", flush=True)
+            shell(f"pm clear {APP}; logcat -c; settings put system user_rotation 0")
+            COVERED.clear()
