@@ -1,10 +1,9 @@
 package io.mirofish.studio;
 
-import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import androidx.core.app.NotificationManagerCompat;
-import androidx.work.*;
+import androidx.work.ExistingWorkPolicy;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.*;
 
@@ -19,6 +18,9 @@ public class RunAlerts extends Plugin {
     @Override public void load() { open(getActivity().getIntent()); }
 
     @Override protected void handleOnNewIntent(Intent intent) { open(intent); }
+
+    // 离开 App 时重新计时：刚用过，系统允许查得勤
+    @Override protected void handleOnStop() { RunWorker.schedule(getContext(), ExistingWorkPolicy.REPLACE); }
 
     private void open(Intent intent) {
         String id = intent == null ? null : intent.getStringExtra(EXTRA_PROJECT);
@@ -35,13 +37,10 @@ public class RunAlerts extends Plugin {
     }
 
     @PluginMethod public void watch(PluginCall call) {
-        android.content.SharedPreferences asked = getContext().getSharedPreferences("RunAlerts", Context.MODE_PRIVATE);
-        // 只在第一次询问，拒绝后不再打扰
-        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notify") != PermissionState.GRANTED
-                && !asked.getBoolean("asked", false)) {
-            asked.edit().putBoolean("asked", true).apply();
+        // 没回答过才问，拒绝后不再打扰。系统偶尔会自己把窗口收走，那不算回答，下次接着问
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notify") == PermissionState.PROMPT)
             requestPermissionForAlias("notify", call, "schedule");
-        } else schedule(call);
+        else schedule(call);
     }
 
     @PermissionCallback private void schedule(PluginCall call) {
@@ -55,15 +54,16 @@ public class RunAlerts extends Plugin {
             return;
         }
         String server = getContext().getSharedPreferences("CapacitorStorage", 0).getString("server", "");
-        Data data = new Data.Builder().putString("id", id).putString("server", server)
-            .putBoolean("autoReport", call.getBoolean("autoReport", false))
-            .putLong("until", System.currentTimeMillis() + RunWorker.MAX_WATCH_MS).build();
-        RunWorker.enqueue(getContext(), data, ExistingWorkPolicy.REPLACE);
-        call.resolve();
+        try {
+            RunWorker.watch(getContext(), server, id, call.getBoolean("autoReport", false));
+            call.resolve();
+        } catch (org.json.JSONException e) {
+            call.reject(e.getMessage());
+        }
     }
 
     @PluginMethod public void cancel(PluginCall call) {
-        WorkManager.getInstance(getContext()).cancelAllWorkByTag("runs");
+        RunWorker.forget(getContext());
         call.resolve();
     }
 }
