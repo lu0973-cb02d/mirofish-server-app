@@ -17,6 +17,14 @@ export const getReportStatus = (reportId) => {
 }
 
 /**
+ * 获取某次推演当前的报告（没有时 404）
+ * @param {string} simulationId
+ */
+export const getReportBySimulation = (simulationId) => {
+  return service.get(`/api/report/by-simulation/${simulationId}`)
+}
+
+/**
  * 获取 Agent 日志（增量）
  * @param {string} reportId
  * @param {number} fromLine - 从第几行开始获取

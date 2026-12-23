@@ -73,6 +73,7 @@ import Step2EnvSetup from '../components/Step2EnvSetup.vue'
 import { getProject, getGraphData } from '../api/graph'
 import { getSimulation, stopSimulation, getEnvStatus, closeSimulationEnv } from '../api/simulation'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
+import { settingsQuery } from '../utils/runStatus'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -166,10 +167,8 @@ const handleNextStep = (params = {}) => {
     params: { simulationId: currentSimulationId.value }
   }
   
-  // 如果有自定义轮数，通过 query 参数传递
-  if (params.maxRounds) {
-    routeParams.query = { maxRounds: params.maxRounds }
-  }
+  // 开跑设置通过 query 参数传递，刷新第三步不会丢
+  routeParams.query = settingsQuery(params)
   
   // 跳转到 Step 3 页面
   router.push(routeParams)

@@ -95,6 +95,23 @@ export const stopSimulation = (data) => {
 }
 
 /**
+ * 补写没能进图谱的动作
+ * @param {string} simulationId
+ */
+export const retrySimulationGraph = (simulationId) => {
+  return service.post(`/api/simulation/${simulationId}/graph/retry`)
+}
+
+/**
+ * 估算推演的模型调用次数
+ * @param {string} simulationId
+ * @param {Object} params - { platform, max_rounds? }
+ */
+export const getSimulationEstimate = (simulationId, params) => {
+  return service.get(`/api/simulation/${simulationId}/estimate`, { params })
+}
+
+/**
  * 获取模拟运行实时状态
  * @param {string} simulationId
  */

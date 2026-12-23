@@ -1,5 +1,6 @@
 <template>
   <div class="report-panel">
+    <div v-if="isStale" class="report-stale" role="status">这是重新推演前的报告。</div>
     <div v-if="reportError || readWarning" class="report-notice" :class="{ 'report-notice-error': reportError }" role="status" aria-live="polite">
       <div>
         <strong>{{ reportError ? '报告生成未完成' : '连接暂时中断' }}</strong>
@@ -432,6 +433,7 @@ const consoleLogs = ref([])
 const agentLogLine = ref(0)
 const consoleLogLine = ref(0)
 const reportOutline = ref(null)
+const isStale = ref(false)
 const currentSectionIndex = ref(null)
 const generatedSections = ref({})
 const expandedContent = ref(new Set())
@@ -2006,6 +2008,7 @@ const applyConsoleLogs = (data, requestedLine) => {
   })
 }
 const applySavedReport = (report) => {
+  isStale.value = report.stale === true
   if (report.outline?.sections) {
     reportOutline.value = report.outline
     report.outline.sections.forEach((section, index) => {
@@ -2134,6 +2137,7 @@ watch(() => props.reportId, (newId) => {
   consoleLogLine.value = 0
   seenAgentLogs.clear()
   reportOutline.value = null
+  isStale.value = false
   currentSectionIndex.value = null
   generatedSections.value = {}
   expandedContent.value = new Set()
@@ -2152,6 +2156,7 @@ watch(() => props.reportId, (newId) => {
 </script>
 
 <style scoped>
+.report-stale { padding: 10px 24px; background: #fffaf0; border-bottom: 1px solid #efe2c0; color: #75571e; font-size: 13px; }
 .report-notice {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 <template>
   <div class="interaction-panel">
+    <div v-if="isStale" class="report-stale" role="status">这是重新推演前的报告。</div>
     <!-- Main Split Layout -->
     <div class="main-split-layout">
       <!-- LEFT PANEL: Report Style -->
@@ -466,6 +467,7 @@ const surveyError = ref('')
 
 // Report Data
 const reportOutline = ref(null)
+const isStale = ref(false)
 const generatedSections = ref({})
 const collapsedSections = ref(new Set())
 const currentSectionIndex = ref(null)
@@ -820,6 +822,7 @@ const loadReportData = async () => {
     const reportRes = await getReport(reportId)
     if (revision !== reportLoadRevision || reportId !== props.reportId) return
     if (reportRes.success && reportRes.data) {
+      isStale.value = reportRes.data.stale === true
       if (reportRes.data.outline?.sections) {
         reportOutline.value = reportRes.data.outline
         reportRes.data.outline.sections.forEach((section, index) => {
@@ -903,6 +906,7 @@ onUnmounted(() => {
 })
 
 watch(() => props.reportId, (newId) => {
+  isStale.value = false
   if (newId) {
     loadReportData()
   }
@@ -916,6 +920,7 @@ watch(() => props.simulationId, (newId) => {
 </script>
 
 <style scoped>
+.report-stale { padding: 10px 24px; background: #fffaf0; border-bottom: 1px solid #efe2c0; color: #75571e; font-size: 13px; }
 .interaction-notice {
   padding: 16px;
   margin-bottom: 16px;
