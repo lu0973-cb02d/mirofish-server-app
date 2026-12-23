@@ -1317,7 +1317,7 @@
     "bothSupported": "支持文字与文档一起使用",
     "dropOr": "拖入文档，或",
     "chooseFiles": "选择文件",
-    "fileLimits": "PDF、TXT、Markdown · 合计不超过 50 MB",
+    "fileLimits": "PDF、TXT、Markdown · 合计不超过 50 MB。放入 MiroFish Pocket 导出的设定（JSON），会自动填好这一页",
     "removeFile": "移除 {name}",
     "goalTitle": "说清楚推演目标",
     "goalDesc": "聚焦一个核心问题，后续还可以设置轮数与角色。",
@@ -1344,10 +1344,17 @@
     "stepReport": "生成报告",
     "stepReportDesc": "结合图谱与采访整理发现",
     "trayNote": "关闭窗口会收至托盘，后台任务继续运行。完成后可以从工作台的记录继续查看。",
-    "unsupportedType": "只支持 PDF、TXT 和 Markdown 文档。",
+    "unsupportedType": "只支持 PDF、TXT、Markdown 文档和 MiroFish Pocket 导出的设定。",
     "tooManyFiles": "最多 20 份材料，合计不能超过 50 MB。",
     "cannotConnect": "无法连接本地工作台，请重新打开桌面入口。",
     "seedFileName": "背景材料.txt",
-    "tooLarge": "全部材料超过 50 MB，请减少材料后重试。"
+    "tooLarge": "全部材料超过 50 MB，请减少材料后重试。",
+    "notPocketSetup": "这个 JSON 不是 MiroFish Pocket 导出的设定。",
+    "setupTaken": "已带入「{name}」：资料、{characters} 个角色、{events} 个事件。请检查背景文字和推演目标，再开始。",
+    "setupWithoutMaterial": "已带入「{name}」的 {characters} 个角色和 {events} 个事件。这份设定是旧版 Pocket 导出的，没有资料全文，请自己补上。",
+    "setupCharacters": "角色设定",
+    "setupStance": "立场",
+    "setupRelation": "关系",
+    "setupEvents": "接下来会发生的事"
   }
 }

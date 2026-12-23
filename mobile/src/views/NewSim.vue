@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { request, post, get, watchProject } from '../api.js'
 import { isNewServer } from '../compat.js'
+import { readSetupFile } from '../pocketSetup.js'
 import { toast, tick } from '../ui.js'
 
 const router = useRouter()
@@ -26,12 +27,25 @@ onMounted(async () => {
 })
 
 const OK_EXT = /\.(pdf|md|markdown|txt)$/i
+const isSetup = f => /\.json$/i.test(f.name) || f.type === 'application/json'
 function pick(e) {
-  const list = [...e.target.files]
+  const picked = [...e.target.files], list = picked.filter(f => !isSetup(f))
   const bad = list.filter(f => !OK_EXT.test(f.name))
   if (bad.length) toast('只支持 PDF、Markdown 和 TXT 文件', 'bad')
   files.value.push(...list.filter(f => OK_EXT.test(f.name)))
   e.target.value = ''
+  picked.filter(isSetup).forEach(takeSetup)
+}
+
+/** 已经写好的名称和问题保留，背景文字接在后面 */
+async function takeSetup(file) {
+  const setup = await readSetupFile(file)
+  if (!setup) return toast('这个 JSON 不是 MiroFish Pocket 导出的设定', 'bad')
+  name.value ||= setup.name
+  question.value ||= setup.question
+  if (!pasted.value.includes(setup.background)) pasted.value = [pasted.value.trim(), setup.background].filter(Boolean).join('\n\n')
+  pasting.value = true
+  toast(setup.complete ? '已带入 Pocket 的设定，请检查一遍再开始' : '旧版 Pocket 导出的设定没有资料全文，请自己补上')
 }
 const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB'
 const total = computed(() => files.value.reduce((s, f) => s + f.size, 0) + new Blob([pasted.value]).size)
@@ -87,7 +101,8 @@ async function submit() {
             <button type="button" class="btn ghost sm" style="flex:1" @click="fileInput.click()">上传文件</button>
             <button type="button" class="btn ghost sm" style="flex:1" @click="pasting = !pasting">{{ pasting ? '收起' : '粘贴文字' }}</button>
           </div>
-          <input ref="fileInput" type="file" multiple accept=".pdf,.md,.markdown,.txt,application/pdf,text/plain,text/markdown" hidden @change="pick">
+          <input ref="fileInput" type="file" multiple accept=".pdf,.md,.markdown,.txt,.json,application/pdf,text/plain,text/markdown,application/json" hidden @change="pick">
+          <p class="lbl">选 MiroFish Pocket 导出的设定（JSON），会自动填好上面几项。</p>
         </div>
       </div>
       <div class="card hint rise" style="--i:3">会用当前模型 <b>{{ model || '（未选择）' }}</b>。第 1 步分析材料要几分钟，期间请保持 App 打开；之后的步骤可以离开 App，回来会接着显示进度。<template v-if="auto">分析完会自动构建图谱、准备环境（都会产生模型费用），准备好后停下，等你确认开跑。</template></div>

@@ -13,8 +13,9 @@
             <div class="dropzone" :class="{ over: dragging }" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop">
               <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg>
               <div><strong>{{ $t('newRun.dropOr') }} <button type="button" class="text-button" @click="input?.click()">{{ $t('newRun.chooseFiles') }}</button></strong><p>{{ $t('newRun.fileLimits') }}</p></div>
-              <input ref="input" type="file" accept=".pdf,.txt,.md,.markdown" multiple hidden @change="selectFiles" />
+              <input ref="input" type="file" accept=".pdf,.txt,.md,.markdown,.json" multiple hidden @change="selectFiles" />
             </div>
+            <div v-if="taken" class="tip" role="status">{{ taken }}</div>
             <TransitionGroup name="file-item" tag="ul" class="files"><li v-for="(file, i) in files" :key="file.name + file.size"><Icon name="file" /><span>{{ file.name }}</span><small>{{ formatSize(file.size) }}</small><button type="button" :aria-label="$t('newRun.removeFile', { name: file.name })" @click="files.splice(i,1)"><Icon name="close" /></button></li></TransitionGroup>
           </section>
           <section><div class="section-heading"><span class="number">02</span><div><h2>{{ $t('newRun.goalTitle') }}</h2><p>{{ $t('newRun.goalDesc') }}</p></div></div>
@@ -39,6 +40,7 @@ import { computed, onMounted, ref, toRef, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setPendingUpload, newProjectDraft } from '../store/pendingUpload'
+import { readSetupFile } from '../../../mobile/src/pocketSetup.js'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import Icon from '../components/studio/StudioIcon.vue'
 
@@ -46,7 +48,7 @@ const { t } = useI18n()
 const router = useRouter()
 const seed = toRef(newProjectDraft, 'seed'), requirement = toRef(newProjectDraft, 'requirement')
 const files = toRef(newProjectDraft, 'files'), name = toRef(newProjectDraft, 'name'), input = ref(null)
-const dragging = ref(false), error = ref(''), submitting = ref(false), status = ref(null)
+const dragging = ref(false), error = ref(''), taken = ref(''), submitting = ref(false), status = ref(null)
 const engineReady = computed(() => !!status.value?.engine?.healthy && status.value.engine.configuration_synced !== false)
 const maxSize = 50 * 1024 * 1024
 const canSubmit = computed(() => requirement.value.trim() && (seed.value.trim() || files.value.length))
@@ -54,11 +56,21 @@ const formatSize = value => value < 1024 * 1024 ? `${Math.ceil(value / 1024)} KB
 const add = list => {
   error.value = ''
   for (const f of list) {
+    if (/\.json$/i.test(f.name)) { takeSetup(f); continue }
     if (!/\.(pdf|txt|md|markdown)$/i.test(f.name)) { error.value = t('newRun.unsupportedType'); continue }
     if (files.value.some(old => old.name === f.name && old.size === f.size)) continue
     if (files.value.length >= 20 || files.value.reduce((s,v) => s+v.size, 0) + f.size > maxSize) { error.value = t('newRun.tooManyFiles'); break }
     files.value.push(f)
   }
+}
+// What is already written stays; the background text is added below it.
+const takeSetup = async file => {
+  const setup = await readSetupFile(file, { characters: t('newRun.setupCharacters'), stance: t('newRun.setupStance'), relation: t('newRun.setupRelation'), events: t('newRun.setupEvents') })
+  if (!setup) { error.value = t('newRun.notPocketSetup'); return }
+  name.value ||= setup.name
+  requirement.value ||= setup.question
+  if (!seed.value.includes(setup.background)) seed.value = [seed.value.trim(), setup.background].filter(Boolean).join('\n\n')
+  taken.value = t(setup.complete ? 'newRun.setupTaken' : 'newRun.setupWithoutMaterial', { name: setup.name, characters: setup.characters, events: setup.events })
 }
 const selectFiles = e => { add(Array.from(e.target.files)); e.target.value = '' }
 const drop = e => { dragging.value = false; add(Array.from(e.dataTransfer.files)) }

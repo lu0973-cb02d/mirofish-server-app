@@ -1317,7 +1317,7 @@
     "bothSupported": "Text and documents can be combined",
     "dropOr": "Drop documents here, or",
     "chooseFiles": "choose files",
-    "fileLimits": "PDF, TXT, Markdown · up to 50 MB total",
+    "fileLimits": "PDF, TXT, Markdown · up to 50 MB total. Add a setup exported by MiroFish Pocket (JSON) and this page fills itself in",
     "removeFile": "Remove {name}",
     "goalTitle": "State the simulation goal",
     "goalDesc": "Focus on one core question. Rounds and characters can be set later.",
@@ -1344,10 +1344,17 @@
     "stepReport": "Write the report",
     "stepReportDesc": "Findings drawn from the graph and interviews",
     "trayNote": "Closing the window minimizes to the tray and tasks keep running. View results later from records in the workbench.",
-    "unsupportedType": "Only PDF, TXT and Markdown documents are supported.",
+    "unsupportedType": "Only PDF, TXT and Markdown documents and setups exported by MiroFish Pocket are supported.",
     "tooManyFiles": "Up to 20 files, 50 MB in total.",
     "cannotConnect": "Cannot reach the local workbench. Reopen it from the desktop shortcut.",
     "seedFileName": "background.txt",
-    "tooLarge": "Materials exceed 50 MB. Remove some and try again."
+    "tooLarge": "Materials exceed 50 MB. Remove some and try again.",
+    "notPocketSetup": "This JSON file is not a setup exported by MiroFish Pocket.",
+    "setupTaken": "Took over “{name}”: the material, {characters} characters and {events} events. Check the background text and the goal before you start.",
+    "setupWithoutMaterial": "Took over {characters} characters and {events} events of “{name}”. An older Pocket exported this setup without the material, so please add it yourself.",
+    "setupCharacters": "Characters",
+    "setupStance": "Stance",
+    "setupRelation": "Relation",
+    "setupEvents": "What happens next"
   }
 }
