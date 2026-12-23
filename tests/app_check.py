@@ -255,19 +255,20 @@ def main() -> None:
     shot("新建")
     page.tap("form > button")
     until("进入项目", lambda: page.js("location.hash").startswith("#/p/"), 90)
-    until("环境准备好", lambda: page.js("!!document.querySelector('#start-run')"), 120)
-    page.fill("#rounds", 6)
-    if not page.js("document.querySelector('#auto-report').checked"):
-        page.tap("label.check")
-    shot("准备好了")
-
-    step("开始推演，允许通知")
-    page.tap("#start-run")
-    page.tap(".sheet button", "开始推演")
     if api >= 33:
         see("allow", "允许")
         shot("要通知权限")
         press("allow", "允许")
+    until("环境准备好", lambda: page.js("document.querySelector('#rounds')?.max > 1"), 120)
+    page.fill("#rounds", 6)
+    page.says("预计")
+    if not page.js("document.querySelector('#auto-report').checked"):
+        page.tap("label.check")
+    shot("准备好了")
+
+    step("开始推演")
+    page.tap("#start-run")
+    page.tap(".sheet button", "开始推演")
     page.says("看实时动态", 60)
     project = page.js("location.hash")
     shot("推演中")

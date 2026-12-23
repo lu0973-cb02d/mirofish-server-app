@@ -2,8 +2,7 @@
 import { reactive } from 'vue'
 import { Preferences } from '@capacitor/preferences'
 import { Haptics, ImpactStyle } from '@capacitor/haptics'
-import { StatusBar, Style } from '@capacitor/status-bar'
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 export const ui = reactive({ theme: 'system', toast: null, confirm: null })
 
@@ -13,23 +12,30 @@ function effectiveDark() {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
-async function syncStatusBar() {
-  if (!Capacitor.isNativePlatform()) return
-  try { await StatusBar.setStyle({ style: effectiveDark() ? Style.Dark : Style.Light }) } catch { /* 忽略 */ }
+// 安卓 App 铺满整块屏幕：状态栏、导航栏占多高由系统告诉页面，它们的图标颜色跟着页面的深浅色
+const bars = Capacitor.getPlatform() === 'android' ? registerPlugin('SystemBars') : null
+
+function keepClear({ top, bottom }) {
+  document.documentElement.style.setProperty('--safe-top', `${top}px`)
+  document.documentElement.style.setProperty('--safe-bottom', `${bottom}px`)
+}
+async function syncBars() {
+  try { if (bars) keepClear(await bars.paint({ dark: effectiveDark() })) } catch { /* 忽略 */ }
 }
 
 export async function loadTheme() {
+  bars?.addListener('change', keepClear)
   const { value } = await Preferences.get({ key: 'theme' })
-  applyTheme(value || 'system', false)
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncStatusBar)
+  await applyTheme(value || 'system', false)
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncBars)
 }
 
 export function applyTheme(mode, save = true) {
   ui.theme = mode
   const root = document.documentElement
   if (mode === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode)
-  syncStatusBar()
   if (save) Preferences.set({ key: 'theme', value: mode })
+  return syncBars()
 }
 
 let toastTimer
