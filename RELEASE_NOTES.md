@@ -1,19 +1,32 @@
 # MiroFish Studio 2.1.0
 
-Windows 桌面工作台，基于 MiroFish 核心源码并增加本地 Studio 体验层。
+服务器、安卓 App 和 Windows 桌面版用同一个版本号。服务器和 App 请一起更新。
 
-## 发布内容
+## 下载
 
-- `MiroFish-Studio-Panel-2.1.0-Setup.exe`：仅安装控制面板，选择已有的 MiroFish 工作目录。
-- `MiroFish-Studio-Panel-2.1.0-Portable.exe`：控制面板便携版。
-- `MiroFish-Studio-Full-2.1.0-Setup.exe`：包含 MiroFish 源码和 Python 运行环境的全量安装版，从零开始使用。
+**安卓手机**（Android 7.0 及以上）
+
+- `MiroFish-2.1.0.apk`：第一次打开时填你自己服务器的地址和访问密码。
+
+**Windows 电脑**（x64，不需要服务器）
+
+- `MiroFish-Studio-Full-2.1.0-Setup.exe`：包含 MiroFish 源码和 Python 运行环境的全量安装版，从零开始用这个。
 - `MiroFish-Studio-Full-2.1.0-Portable.exe`：全量便携版。
+- `MiroFish-Studio-Panel-2.1.0-Setup.exe`：只安装控制面板，选择已有的 MiroFish 工作目录。
+- `MiroFish-Studio-Panel-2.1.0-Portable.exe`：控制面板便携版。
+
+**服务器**不用下载，登录服务器运行一条命令就能安装；已经装了 2.0 的，用同一条命令更新，数据会保留。见[首页说明](https://github.com/lu0973-cb02d/mirofish-server-app#部署服务器)。iPhone 和电脑可以直接用浏览器打开服务器地址。
 
 ## 新增
 
+- 服务器一条命令安装和更新。新版本启动不了时自动换回原来的版本。可以整机备份，换服务器时恢复。
+- 不装 App 也能用：浏览器打开服务器地址就是网页版。
 - 可以只跑一个平台，限制最多调用多少次模型。开跑前显示大约要调用多少次。
 - 可以换设置重新推演。上一次的记录会存档，旧报告标为过期，角色人设不用重做。
-- 图谱建好后自动准备环境，推演跑完后自动写报告。
+- 图谱建好后自动准备环境，推演跑完后自动写报告。安卓 App 可以在推演结束、报告写好或出错时发通知。
+- 项目可以搜索、改名、删除。和报告助手、角色的对话存在服务器上，换设备也能看到。
+- 可以先在手机上用 [MiroFish Pocket](https://github.com/lu0973-cb02d/mirofish-pocket) 小规模试，再把导出的设定带到新建页跑完整版。
+- Windows 桌面版有完整的英文界面，在右上角切换。
 - 可以删除不要的备份。自动备份总共不超过 2 GB。
 
 ## 改进
@@ -29,13 +42,14 @@ Windows 桌面工作台，基于 MiroFish 核心源码并增加本地 Studio 体
 
 ## 使用提示
 
-首次使用请在工作台中填写你自己的模型和 Zep 配置。API Key 使用当前 Windows 用户的 DPAPI 加密存储，发布的源码和安装包不包含个人密钥或过往推演记录。
+首次使用请填写你自己的模型和 Zep 配置。Windows 桌面版用当前 Windows 用户的 DPAPI 加密保存 API Key，服务器用单独的钥匙文件加密。发布的源码和安装包不包含个人密钥、服务器地址或过往推演记录。
 
-安装包作为 GitHub Release 资产提供，源码按 AGPL-3.0 发布，详细边界见 `NOTICE.md`。
+本项目是基于上游 [MiroFish](https://github.com/666ghj/MiroFish) 的个人衍生版，不是官方发行版。源码按 AGPL-3.0 发布，详细边界见 `NOTICE.md`。
 
 ## 验证与限制
 
-- 发布流程在 GitHub 的干净 Windows 环境中执行测试、扫描源码、构建安装包，并验证全量版的安装、启动、内置运行时与卸载后保留用户数据。
+- Windows 安装包在 GitHub 的干净 Windows 环境中构建，并验证全量版的安装、启动、内置运行时与卸载后保留用户数据。
+- 服务器的安装、从 2.0 更新、换回旧版、备份和恢复在干净的 Ubuntu 22.04 和 24.04 上跑过，没有用真实域名申请过证书。
 - 测试使用假的模型和假的 Zep，没有用真实密钥执行付费推演。首次使用需自行填写并测试连接。
 - Windows 安装包未使用发布者证书签名，系统可能显示未知发布者提示。
-- 请以本次 Release 附件中的 `SHA256SUMS.txt` 为准校验下载文件；重新构建产生的安装包哈希可能不同。
+- Windows 安装包的校验值见附件 `SHA256SUMS.txt`，安卓安装包的见 `MiroFish-2.1.0.apk.sha256`。
