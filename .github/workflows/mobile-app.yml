@@ -83,6 +83,7 @@ jobs:
           echo no | avdmanager create avd -p "$ANDROID_AVD_HOME/phone.avd" -n phone -k "$system"
           cat >> "$ANDROID_AVD_HOME/phone.avd/config.ini" <<'EOF'
           hw.keyboard=yes
+          hw.mainKeys=no
           hw.lcd.width=720
           hw.lcd.height=1560
           hw.lcd.density=320
