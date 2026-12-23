@@ -242,7 +242,7 @@ async function answer(t, id) {
 </template>
 
 <style scoped>
-.who-bar{position:sticky;top:calc(var(--safe-top) + 6px);z-index:5;width:100%;display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:8px 12px 8px 8px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer;box-shadow:var(--shadow);transition:border-color var(--t-mid) var(--ease)}
+.who-bar{position:sticky;top:-4px;z-index:5;width:100%;display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:8px 12px 8px 8px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer;box-shadow:var(--shadow);transition:border-color var(--t-mid) var(--ease)}
 .who-bar:active{border-color:var(--accent)}
 .who-t{flex:1;min-width:0;display:flex;flex-direction:column}
 .who-t b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

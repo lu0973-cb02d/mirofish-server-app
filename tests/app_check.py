@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -126,7 +127,8 @@ class Page:
             with urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=5) as answer:
                 return next((p["webSocketDebuggerUrl"] for p in json.load(answer) if p["url"].startswith("https://localhost")), None)
 
-        self.socket = connect(until("App 的页面", target, 60), max_size=None, proxy=None)
+        # 旧网页组件收到心跳就会断开
+        self.socket = connect(until("App 的页面", target, 60), max_size=None, proxy=None, ping_interval=None)
         self.count = 0
         self.left, self.top = 0, 0
         until("页面画出来", lambda: self.js("document.querySelector('#app')?.children.length"))
@@ -194,6 +196,26 @@ def clear_of_bars(page: Page, what: str, top: str = "", bottom: str = "") -> Non
             COVERED.append(f"{what}的 {selector} 被{name}挡住")
 
 
+def legible(what: str) -> None:
+    """状态栏和导航栏上的图标要和底色分得开。"""
+    raw = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout
+    width, height = struct.unpack("<II", raw[:8])
+    green = raw[len(raw) - width * height * 4 + 1::4]
+    for kind, name in (("top", "状态栏"), ("bottom", "导航栏")):
+        if limit := bar(kind):
+            strip = green[limit[0] * width:limit[1] * width]
+            clear = max(strip) - min(strip) > 80
+            print(f"{what}：{name}的明暗 {min(strip)}–{max(strip)}{'' if clear else '，图标看不清'}")
+            if not clear:
+                COVERED.append(f"{what}的{name}图标看不清")
+                if kind == "bottom":
+                    print(shell("cmd overlay list | grep -i navbar; cmd overlay lookup android android:integer/config_navBarInteractionMode; "
+                                "cmd overlay lookup android android:bool/config_navBarNeedsScrim; settings get secure navigation_mode; "
+                                f"dumpsys window windows | grep -E 'Window #|apr=|apparence|appearance' | grep -A3 {APP}; "
+                                "dumpsys activity service com.android.systemui/.SystemUIService LightBarController; "
+                                "dumpsys activity service com.android.systemui/.SystemUIService NavigationBarController | head -60", fails=True)[:9000])
+
+
 def notice() -> str:
     """App 现在挂着的通知：标题和内容。"""
     for record in shell("dumpsys notification --noredact").split("NotificationRecord(")[1:]:
@@ -233,6 +255,7 @@ def main() -> None:
     page = Page()
     page.says("连接你的")
     clear_of_bars(page, "登录页", top=".mark")
+    legible("登录页")
     page.fill("#srv", f"127.0.0.1:{PORT}")
     page.fill("#pw", "wrong-password")
     page.tap("form button", "登录")
@@ -244,6 +267,7 @@ def main() -> None:
     time.sleep(1)
     shot("首页")
     clear_of_bars(page, "首页", top=".page h1", bottom=".tabbar a svg")
+    legible("首页")
 
     step("新建推演")
     page.tap("a.plus")
@@ -276,8 +300,8 @@ def main() -> None:
     step("回到桌面并结束进程，等系统叫醒它发通知")
     shell("input keyevent KEYCODE_HOME")
     time.sleep(3)
-    shell(f"am kill {APP}")
-    until("进程结束", lambda: not shell(f"pidof {APP}", fails=True), 20)
+    # 后台任务正在跑的那几秒系统不肯结束它，隔一会儿再来
+    until("进程结束", lambda: shell(f"am kill {APP}; pidof {APP} || echo 没有了", fails=True) == "没有了", 60)
     begin = time.monotonic()
     message = until("报告写好的通知", lambda: "报告写好了" in notice() and notice(), 480)
     print(f"{time.monotonic() - begin:.0f} 秒后收到：{message}")
@@ -359,8 +383,19 @@ def main() -> None:
     shot("断网")
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
 
-    step("退出登录")
+    step("黑夜外观和横屏")
     page.tap(".tabbar a", "设置")
+    page.tap(".seg button", "黑夜")
+    time.sleep(1)
+    shot("黑夜")
+    legible("黑夜")
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+    time.sleep(3)
+    shot("横屏")
+    shell("settings put system user_rotation 0")
+    time.sleep(3)
+
+    step("退出登录")
     page.tap("button", "退出")
     page.tap(".sheet button", "退出")
     page.says("连接你的")

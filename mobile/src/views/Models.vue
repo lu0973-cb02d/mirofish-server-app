@@ -296,7 +296,7 @@ function vertexSummary(m) {
 .task .th b{display:block;font-weight:600}
 .tbody{padding-top:2px}
 .handoff{margin:10px 0 0;color:var(--run)}
-.savebar{position:sticky;bottom:calc(var(--safe-bottom) + 10px);z-index:5;display:flex;gap:10px;margin-top:18px;padding:10px;border-radius:18px;
+.savebar{position:sticky;bottom:10px;z-index:5;display:flex;gap:10px;margin-top:18px;padding:10px;border-radius:18px;
   background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);box-shadow:var(--shadow)}
 .dock-enter-active,.dock-leave-active{transition:opacity var(--t-mid) var(--ease),transform var(--t-slow) var(--ease-out)}
 .dock-enter-from,.dock-leave-to{opacity:0;transform:translateY(24px)}

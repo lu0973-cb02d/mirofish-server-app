@@ -20,7 +20,9 @@ function keepClear({ top, bottom }) {
   document.documentElement.style.setProperty('--safe-bottom', `${bottom}px`)
 }
 async function syncBars() {
-  try { if (bars) keepClear(await bars.paint({ dark: effectiveDark() })) } catch { /* 忽略 */ }
+  if (!bars) return
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+  try { keepClear(await bars.paint({ dark: effectiveDark(), background })) } catch { /* 忽略 */ }
 }
 
 export async function loadTheme() {
