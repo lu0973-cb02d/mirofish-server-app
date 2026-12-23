@@ -23,6 +23,7 @@ from app_stack import PASSWORD, PORT
 
 APP = "io.mirofish.studio"
 APK, CERTIFICATE, SHOTS = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+OTHER = "食堂调价"
 QUESTION = "推演这项教务改革在学生群体中的舆论走向。"
 MATERIAL = "某高校计划调整选课与考核制度。学生会收集了学生意见，周教授对方案作了说明，林岚等同学在论坛发帖表达关切。\n" * 8
 
@@ -55,22 +56,31 @@ def until(what: str, check, seconds: float = 30):
         time.sleep(0.5)
 
 
+def in_front() -> bool:
+    return bool(re.search(rf"mCurrentFocus=.*{APP}/", shell("dumpsys window")))
+
+
 def insist(what: str, act, check):
     """点一下，没反应就再点。系统自己的窗口或键盘还在收起时，点击会被它丢掉，人也会再点一次。"""
-    for attempt in range(3):
+    act()
+    for _ in range(2):
         try:
-            act()
             return until(what, check, 12)
         except AssertionError:
-            if attempt == 2:
-                raise
-            print(f"没反应，再点一次：{what}", flush=True)
+            if in_front():   # 不在前面就是窗口已经出来了，只是慢，接着等
+                print(f"没反应，再点一次：{what}", flush=True)
+                act()
+    return until(what, check, 12)
+
+
+def screen(*options: str) -> bytes:
+    """截图。系统忙不过来时偶尔给回空的，再截一次。"""
+    return until("截图", lambda: subprocess.run(["adb", "exec-out", "screencap", *options], capture_output=True, timeout=60).stdout)
 
 
 def shot(name: str) -> None:
     shot.count = getattr(shot, "count", 0) + 1
-    picture = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
-    (SHOTS / f"{shot.count:02d}-{name}.png").write_bytes(picture)
+    (SHOTS / f"{shot.count:02d}-{name}.png").write_bytes(screen("-p"))
 
 
 def rooted() -> bool:
@@ -180,7 +190,7 @@ class Page:
 
     def tap(self, selector: str, text: str = "", seconds: float = 30) -> None:
         """用手指点：先滚到中间，等它停下来，并确认没有被别的东西挡住。"""
-        until("系统的窗口收起来", lambda: re.search(rf"mCurrentFocus=.*{APP}/", shell("dumpsys window")))
+        until("系统的窗口收起来", in_front)
         x, y = until(f"可以点 {selector} {text}", lambda: self.run(SPOT, selector, text), seconds)
         shell(f"input tap {round(x) + self.left} {round(y) + self.top}")
 
@@ -214,7 +224,7 @@ def clear_of_bars(page: Page, what: str, top: str = "", bottom: str = "") -> Non
 
 def contrast(top: int, bottom: int) -> tuple[int, int]:
     """屏幕上这一条里最暗和最亮的地方。"""
-    raw = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout
+    raw = screen()
     width, height = struct.unpack("<II", raw[:8])
     strip = raw[len(raw) - width * height * 4 + 1::4][top * width:bottom * width]
     return min(strip), max(strip)
@@ -235,17 +245,21 @@ def legible(what: str) -> None:
                 print(shell(f"dumpsys window windows | grep -E 'Window #|apr=' | grep -A1 {APP}", fails=True))
 
 
-def notice() -> str:
+def notices() -> list[str]:
     """App 现在挂着的通知：标题和内容。"""
-    for record in shell("dumpsys notification --noredact").split("NotificationRecord(")[1:]:
-        if f"pkg={APP} " in record:
-            return " ".join(re.findall(r"android\.(?:title|text)=String \((.*)\)", record))
-    return ""
+    return [" ".join(re.findall(r"android\.(?:title|text)=String \((.*)\)", record))
+            for record in shell("dumpsys notification --noredact").split("NotificationRecord(")[1:] if f"pkg={APP} " in record]
+
+
+def asked() -> str:
+    """App 向系统要通知权限之后，系统窗口的来龙去脉。"""
+    return shell("logcat -d | grep -A2000 'act=android.content.pm.action.REQUEST_PERMISSIONS' "
+                 "| grep -E 'Activity(Task)?Manager|WindowManager|AndroidRuntime' | head -40", fails=True)
 
 
 def scheduled() -> str:
     """App 自己登记的后台任务、系统替它排的任务还在等什么，以及系统正忙着跑哪些。"""
-    report = [shell(f"date; am get-standby-bucket {APP}", fails=True)]
+    report = [shell(f"date; am get-standby-bucket {APP}; cat /data/data/{APP}/shared_prefs/watches.xml", fails=True)]
     folder = SHOTS / "workdb"
     folder.mkdir(exist_ok=True)
     for suffix in ("", "-wal", "-shm"):
@@ -332,13 +346,20 @@ def main(name: str) -> None:
     clear_of_bars(page, "首页", top=".page h1", bottom=".tabbar a svg")
     legible("首页")
 
+    def describe(name: str) -> None:
+        page.tap("a.plus")
+        page.fill("#nn", name)
+        page.fill("#nq", QUESTION)
+        page.tap("button", "粘贴文字")
+        page.fill("textarea[rows='7']", MATERIAL)
+        page.tap("button", "收起")
+
+    def submit() -> None:
+        page.tap("form > button")
+        until("进入项目", lambda: page.js("location.hash").startswith("#/p/"), 90)
+
     step("新建推演")
-    page.tap("a.plus")
-    page.fill("#nn", name)
-    page.fill("#nq", QUESTION)
-    page.tap("button", "粘贴文字")
-    page.fill("textarea[rows='7']", MATERIAL)
-    page.tap("button", "收起")
+    describe(name)
     leave_and_end()
     open_app()
     page = Page()
@@ -347,12 +368,16 @@ def main(name: str) -> None:
     page.says(f"{len(MATERIAL)} 字")
     assert page.js("[document.querySelector('#nn').value, document.querySelector('#nq').value]") == [name, QUESTION]
     shot("新建")
-    page.tap("form > button")
-    until("进入项目", lambda: page.js("location.hash").startswith("#/p/"), 90)
+    submit()
     if api >= 33:
-        see("allow", "允许")
-        shot("要通知权限")
-        press("allow", "允许")
+        try:
+            see("allow", "允许")
+            shot("要通知权限")
+            press("allow", "允许")
+        except AssertionError:
+            # 有一次窗口刚弹出来就被系统自己收走了。这不算回答过，开始推演时 App 要再问
+            assert (events := asked()), "App 没有要通知权限"
+            print(f"通知权限的窗口没留住：\n{events}", flush=True)
     until("环境准备好", lambda: page.js("document.querySelector('#rounds')?.max > 1"), 120)
     page.fill("#rounds", 6)
     page.says("预计")
@@ -363,28 +388,41 @@ def main(name: str) -> None:
     step("开始推演")
     page.tap("#start-run")
     page.tap(".sheet button", "开始推演")
+    if api >= 33 and "POST_NOTIFICATIONS: granted=true" not in shell(f"dumpsys package {APP}"):
+        press("allow", "允许")
     page.says("看实时动态", 60)
     project = page.js("location.hash")
     shot("推演中")
 
-    step("回到桌面并结束进程，等系统叫醒它发通知")
+    step("再建一个，然后回到桌面并结束进程，等系统叫醒它，两个项目都发通知")
+    describe(OTHER)
+    submit()
     leave_and_end()
     begin = time.monotonic()
 
     def told():
         if time.monotonic() - begin > 210 and not told.shown:
             told.shown = True
-            print(scheduled(), flush=True)
-        return "报告写好了" in notice() and notice()
+            try:
+                print(scheduled(), flush=True)
+            except Exception as error:   # 只是帮忙查原因
+                print(f"查不到后台任务的情况：{error!r}", flush=True)
+        found = notices()
+        return {f"{name} 报告写好了", f"{OTHER} 环境已准备好，等你开跑"} <= set(found) and found
     told.shown = False
-    message = until("报告写好的通知", told, 480)
-    print(f"{time.monotonic() - begin:.0f} 秒后收到：{message}")
-    assert name in message, message
+    print(f"{time.monotonic() - begin:.0f} 秒后收到：{until('两个项目的通知', told, 480)}")
 
     step("点通知打开对应的项目")
     shell("cmd statusbar expand-notifications")
-    see("报告写好了")
+    _, _, y = see("报告写好了")
     shot("通知")
+    # 新版安卓把同一个 App 的几条叠成一摞，先点标题行上的箭头展开
+    arrows = [(y - top, x, top) for text, x, top in texts() if text.lower() in ("expand", "展开") and 0 <= y - top < 250]
+    if arrows:
+        _, x, top = min(arrows)
+        shell(f"input tap {x} {top}")
+        time.sleep(1)
+        shot("展开后")
     press("报告写好了")
     page = Page()
     until("打开这个项目", lambda: page.js("location.hash") == project)
@@ -488,10 +526,10 @@ if __name__ == "__main__":
             main(project)
             break
         except BaseException:
-            shot("失败时")
             log = shell("logcat -d", fails=True).splitlines()
             print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
                              and "Handling local request" not in l][-200:]), flush=True)
+            shot("失败时")
             if project != "教务改革" or not taken_along(log):
                 raise
             print("\n谷歌服务重启时系统连带结束了 App，从头再来一次", flush=True)
