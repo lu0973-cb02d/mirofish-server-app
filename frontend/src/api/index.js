@@ -31,7 +31,10 @@ service.interceptors.response.use(
     // 如果返回的状态码不是success，则抛出错误
     if (!res.success && res.success !== undefined) {
       console.error('API Error:', res.error || res.message || 'Unknown error')
-      return Promise.reject(new Error(res.error || res.message || 'Error'))
+      const error = new Error(res.error || res.message || 'Error')
+      // 202 + pending：请求已接受，事情还在做，调用方不当作失败
+      error.pending = res.pending === true
+      return Promise.reject(error)
     }
     
     return res

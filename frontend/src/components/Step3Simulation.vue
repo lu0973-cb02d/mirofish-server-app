@@ -4,7 +4,7 @@
     <div class="control-bar">
       <div class="status-group">
         <!-- Twitter 平台进度 -->
-        <div class="platform-status twitter" :class="{ active: runStatus.twitter_running, completed: runStatus.twitter_completed }">
+        <div v-if="platforms.includes('twitter')" class="platform-status twitter" :class="{ active: runStatus.twitter_running, completed: runStatus.twitter_completed }">
           <div class="platform-header">
             <svg class="platform-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
@@ -19,7 +19,7 @@
           <div class="platform-stats">
             <span class="stat">
               <span class="stat-label">轮次</span>
-              <span class="stat-value mono">{{ runStatus.twitter_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || maxRounds || '-' }}</span></span>
+              <span class="stat-value mono">{{ runStatus.twitter_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || settings.maxRounds || '-' }}</span></span>
             </span>
             <span class="stat">
               <span class="stat-label">模拟时间</span>
@@ -45,7 +45,7 @@
         </div>
         
         <!-- Reddit 平台进度 -->
-        <div class="platform-status reddit" :class="{ active: runStatus.reddit_running, completed: runStatus.reddit_completed }">
+        <div v-if="platforms.includes('reddit')" class="platform-status reddit" :class="{ active: runStatus.reddit_running, completed: runStatus.reddit_completed }">
           <div class="platform-header">
             <svg class="platform-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
@@ -60,7 +60,7 @@
           <div class="platform-stats">
             <span class="stat">
               <span class="stat-label">轮次</span>
-              <span class="stat-value mono">{{ runStatus.reddit_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || maxRounds || '-' }}</span></span>
+              <span class="stat-value mono">{{ runStatus.reddit_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || settings.maxRounds || '-' }}</span></span>
             </span>
             <span class="stat">
               <span class="stat-label">模拟时间</span>
@@ -91,28 +91,39 @@
       </div>
 
       <div class="action-controls">
-        <button v-if="phase === -1" class="action-btn" @click="retrySimulation" :disabled="isStarting">重新运行</button>
-        <button v-if="phase === 1 && runStatus.runner_status !== 'stopping'" class="action-btn" @click="requestStop" :disabled="isStopping">{{ isStopping ? '正在结束…' : '结束推演' }}</button>
+        <button v-if="actionError && !isActive(status) && !canRerun(status)" class="action-btn" @click="start(settings, false)" :disabled="isStarting">{{ $t('step3.retryStart') }}</button>
+        <button v-if="canRerun(status)" class="action-btn" @click="requestRerun" :disabled="isStarting">{{ $t('step3.rerun') }}</button>
+        <button v-if="canStop(status)" class="action-btn" @click="requestStop" :disabled="isStopping">{{ isStopping ? '正在结束…' : '结束推演' }}</button>
+        <button v-if="status === 'stopping'" class="action-btn" @click="hurryStop" :disabled="isHurrying">{{ $t('step3.hurryStop') }}</button>
         <button 
           class="action-btn primary"
-          :disabled="!['completed', 'stopped'].includes(runStatus.runner_status) || isGeneratingReport"
+          :disabled="!isFinished(status) || isGeneratingReport"
           @click="handleNextStep"
         >
           <span v-if="isGeneratingReport" class="loading-spinner-small"></span>
-          {{ isGeneratingReport ? $t('step3.generatingReportBtn') : $t('step3.startGenerateReportBtn') }}
+          {{ isGeneratingReport ? $t('step3.generatingReportBtn') : reportId ? $t('step3.viewReportBtn') : $t('step3.startGenerateReportBtn') }}
           <span v-if="!isGeneratingReport" class="arrow-icon">→</span>
         </button>
       </div>
     </div>
 
-    <div class="run-notice" :class="{ failure: startError || connectionError }" role="status">
-      <span v-if="startError || connectionError">{{ startError || connectionError }}</span>
-      <span v-else-if="runStatus.runner_status === 'stopping'">两条线已收尾，正在确认图谱写入。完成后会开放报告，采访环境继续保留。</span>
-      <span v-else-if="phase === 2">推演结果已保存，可以生成报告。刷新页面会继续查看本次记录。</span>
-      <span v-else-if="phase === 1">推演在后台继续运行。可以离开页面，稍后从工作台记录返回。</span>
-      <span v-else>正在检查已有进度…</span>
-      <button v-if="connectionError" class="notice-retry" @click="attachOrStart">重新连接</button>
+    <div class="run-notice" :class="{ failure: actionError || connectionError || status === 'failed' || (status === 'stopped' && runStatus.error) }" role="status">
+      <span v-if="actionError || connectionError">{{ actionError || connectionError }}</span>
+      <span v-else>{{ isStarting ? $t('step3.statusStarting') : runStatusText(runStatus, $t) }}</span>
+      <button v-if="connectionError" class="notice-retry" @click="load(true)">重新连接</button>
     </div>
+    <div v-if="notices.length" class="run-hints" role="status">
+      <p v-for="(line, idx) in notices" :key="idx">{{ line }}</p>
+    </div>
+    <div v-if="canRetryGraph(runStatus)" class="run-notice failure">
+      <span>{{ $t('step3.graphMissing', { count: runStatus.graph_missing_count }) }}</span>
+      <button class="notice-retry" :disabled="isRetryingGraph" @click="retryGraph">{{ $t('step3.retryGraph') }}</button>
+    </div>
+    <details v-if="runStatus.error_detail" class="run-detail">
+      <summary>{{ $t('step3.detail') }}</summary>
+      <pre>{{ runStatus.error_detail }}</pre>
+      <button class="notice-retry" @click="copyDetail">{{ $t(`step3.${copyState}`) }}</button>
+    </details>
 
     <!-- Main Content: Dual Timeline -->
     <div class="main-content-area" ref="scrollContainer">
@@ -121,12 +132,12 @@
         <div class="timeline-stats">
           <span class="total-count">行动记录： <span class="mono">{{ allActions.length }}</span></span>
           <span class="platform-breakdown">
-            <span class="breakdown-item twitter">
+            <span v-if="platforms.includes('twitter')" class="breakdown-item twitter">
               <svg class="mini-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
               <span class="mono">{{ twitterActionsCount }}</span>
             </span>
-            <span class="breakdown-divider">/</span>
-            <span class="breakdown-item reddit">
+            <span v-if="platforms.length > 1" class="breakdown-divider">/</span>
+            <span v-if="platforms.includes('reddit')" class="breakdown-item reddit">
               <svg class="mini-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
               <span class="mono">{{ redditActionsCount }}</span>
             </span>
@@ -274,8 +285,8 @@
         </TransitionGroup>
 
         <div v-if="allActions.length === 0" class="waiting-state">
-          <div class="pulse-ring"></div>
-          <span>正在等待角色行动，首次启动需要加载推演环境…</span>
+          <div v-if="!canRerun(status)" class="pulse-ring"></div>
+          <span>{{ canRerun(status) ? $t('step3.noActions') : '正在等待角色行动，首次启动需要加载推演环境…' }}</span>
         </div>
       </div>
     </div>
@@ -303,16 +314,21 @@ import { useI18n } from 'vue-i18n'
 import {
   startSimulation,
   stopSimulation,
+  retrySimulationGraph,
   getRunStatus,
   getRunStatusDetail
 } from '../api/simulation'
-import { generateReport } from '../api/report'
+import { generateReport, getReportBySimulation } from '../api/report'
+import {
+  canRerun, canRetryGraph, canStop, isActive, isFinished, noticeLines, rerunConfirmText,
+  rerunSettings, runStatusText, startParams, statusKind, visiblePlatforms
+} from '../utils/runStatus'
 
 const { t } = useI18n()
 
 const props = defineProps({
   simulationId: String,
-  maxRounds: Number, // 从Step2传入的最大轮数
+  settings: { type: Object, required: true }, // 第二步选的开跑设置
   minutesPerRound: {
     type: Number,
     default: 30 // 默认每轮30分钟
@@ -328,17 +344,25 @@ const router = useRouter()
 
 // State
 const isGeneratingReport = ref(false)
-const phase = ref(0) // 0: 未开始, 1: 运行中, 2: 已完成
 const isStarting = ref(false)
 const isStopping = ref(false)
-const startError = ref(null)
+const isHurrying = ref(false)
+const isRetryingGraph = ref(false)
+const actionError = ref(null)
 const connectionError = ref(null)
 const runStatus = ref({})
+const reportId = ref(null)
+const copyState = ref('copy')
 const allActions = ref([]) // 所有动作（增量累积）
 const actionIds = ref(new Set()) // 用于去重的动作ID集合
 const scrollContainer = ref(null)
+let generation = 0 // 重新开跑或离开页面后，丢弃还没回来的旧请求
 
 // Computed
+const status = computed(() => runStatus.value.runner_status)
+const platforms = computed(() => visiblePlatforms(runStatus.value.platform || props.settings.platform))
+const notices = computed(() => noticeLines(runStatus.value.notice))
+
 // 按时间顺序显示动作（最新的在最后面，即底部）
 const chronologicalActions = computed(() => {
   return allActions.value
@@ -379,234 +403,208 @@ const addLog = (msg) => {
 
 // 重置所有状态（用于重新启动模拟）
 const resetAllState = () => {
-  phase.value = 0
+  generation += 1
+  stopPolling()
   runStatus.value = {}
+  reportId.value = null
   allActions.value = []
   actionIds.value = new Set()
   prevTwitterRound.value = 0
   prevRedditRound.value = 0
-  startError.value = null
-  isStarting.value = false
-  isStopping.value = false
-  stopPolling()  // 停止之前可能存在的轮询
+  actionError.value = null
 }
 
-// 启动模拟
-const doStartSimulation = async (force = false) => {
+// 启动或重新推演
+const start = async (choice, force) => {
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     return
   }
+  if (isStarting.value) return
 
-  // 先重置所有状态，确保不会受到上一次模拟的影响
   resetAllState()
-  
   isStarting.value = true
-  startError.value = null
-  addLog(t('log.startingDualSim'))
+  addLog(t('log.startingSim'))
+  if (choice.maxRounds) addLog(t('log.setMaxRounds', { rounds: choice.maxRounds }))
+  addLog(t('log.graphMemoryUpdateEnabled'))
   emit('update-status', 'processing')
-  
+
   try {
-    const params = {
-      simulation_id: props.simulationId,
-      platform: 'parallel',
-      force,  // Only an explicit rerun may replace previous results.
-      enable_graph_memory_update: true  // 开启动态图谱更新
-    }
-    
-    if (props.maxRounds) {
-      params.max_rounds = props.maxRounds
-      addLog(t('log.setMaxRounds', { rounds: props.maxRounds }))
-    }
-    
-    addLog(t('log.graphMemoryUpdateEnabled'))
-    
-    const res = await startSimulation(params)
-    
-    if (res.success && res.data) {
-      if (res.data.force_restarted) {
-        addLog(t('log.oldSimCleared'))
-      }
-      addLog(t('log.engineStarted'))
-      addLog(`  ├─ PID: ${res.data.process_pid || '-'}`)
-      
-      phase.value = 1
-      runStatus.value = res.data
-      
-      startStatusPolling()
-      startDetailPolling()
-    } else {
-      startError.value = res.error || '启动失败'
-      phase.value = -1
-      addLog(t('log.startFailed', { error: res.error || t('common.unknownError') }))
+    const res = await startSimulation(startParams(props.simulationId, choice, force))
+    if (res.data?.archived) addLog(t('log.oldSimCleared'))
+    addLog(t('log.engineStarted'))
+    applyStatus(res.data || {})
+  } catch (err) {
+    addLog(t('log.startException', { error: err.message }))
+    // 可能是别处已经开跑或跑过了：先显示现状，不再自动开跑
+    await load(false)
+    if (!isActive(status.value) && !err.response?.data?.already_run) {
+      actionError.value = err.message
       emit('update-status', 'error')
     }
-  } catch (err) {
-    startError.value = err.message
-    phase.value = -1
-    addLog(t('log.startException', { error: err.message }))
-    emit('update-status', 'error')
   } finally {
     isStarting.value = false
   }
 }
 
-// 停止模拟
-const handleStopSimulation = async () => {
-  if (!props.simulationId) return
-  
-  isStopping.value = true
+const requestRerun = () => {
+  const choice = rerunSettings(props.settings, runStatus.value)
+  if (window.confirm(rerunConfirmText(choice, t))) start(choice, true)
+}
+
+// 停止；图谱还在整理时再调一次表示不等了
+const sendStop = async (busy) => {
+  busy.value = true
+  actionError.value = null
   addLog(t('log.stoppingSim'))
-  
   try {
     const res = await stopSimulation({ simulation_id: props.simulationId })
-    
-    if (res.success) {
-      addLog(t('log.simStoppedSuccess'))
-      runStatus.value = res.data || { ...runStatus.value, runner_status: 'stopped' }
-      phase.value = 2
-      stopPolling()
-      emit('update-status', 'completed')
-    } else {
-      addLog(t('log.stopFailed', { error: res.error || t('common.unknownError') }))
-    }
+    if (res.data) applyStatus(res.data)
   } catch (err) {
-    addLog(t('log.stopException', { error: err.message }))
+    if (err.pending) {
+      addLog(err.message)
+      applyStatus({ ...runStatus.value, runner_status: 'stopping' })
+    } else {
+      addLog(t('log.stopException', { error: err.message }))
+      actionError.value = err.message
+    }
   } finally {
-    isStopping.value = false
+    busy.value = false
+  }
+}
+
+const requestStop = () => {
+  if (window.confirm('结束当前推演并保存已产生的记录？实时采访环境会关闭。')) sendStop(isStopping)
+}
+const hurryStop = () => sendStop(isHurrying)
+
+const retryGraph = async () => {
+  isRetryingGraph.value = true
+  actionError.value = null
+  try {
+    const res = await retrySimulationGraph(props.simulationId)
+    if (res.data) applyStatus(res.data)
+  } catch (err) {
+    actionError.value = err.message
+  } finally {
+    isRetryingGraph.value = false
+  }
+}
+
+const copyDetail = async () => {
+  try {
+    await navigator.clipboard.writeText(runStatus.value.error_detail)
+    copyState.value = 'copied'
+  } catch {
+    copyState.value = 'copyFailed'
   }
 }
 
 // 轮询状态
 let statusTimer = null
 let detailTimer = null
+let disposed = false
 
-const startStatusPolling = () => {
-  statusTimer = setInterval(fetchRunStatus, 2000)
-}
-
-const startDetailPolling = () => {
-  detailTimer = setInterval(fetchRunStatusDetail, 3000)
+const startPolling = () => {
+  if (disposed) return // 开跑、停止等请求可能在离开页面后才回来
+  statusTimer ||= setInterval(fetchRunStatus, 2000)
+  detailTimer ||= setInterval(fetchRunStatusDetail, 3000)
 }
 
 const stopPolling = () => {
-  if (statusTimer) {
-    clearInterval(statusTimer)
-    statusTimer = null
-  }
-  if (detailTimer) {
-    clearInterval(detailTimer)
-    detailTimer = null
-  }
+  clearInterval(statusTimer)
+  clearInterval(detailTimer)
+  statusTimer = null
+  detailTimer = null
 }
 
 // 追踪各平台的上一次轮次，用于检测变化并输出日志
 const prevTwitterRound = ref(0)
 const prevRedditRound = ref(0)
 
+const applyStatus = (data) => {
+  const previous = status.value
+  const next = data.runner_status
+  runStatus.value = data
+  connectionError.value = null
+  emit('update-status', statusKind(data))
+
+  // 分别检测各平台的轮次变化并输出日志
+  if (data.twitter_current_round > prevTwitterRound.value) {
+    addLog(`[Plaza] R${data.twitter_current_round}/${data.total_rounds} | T:${data.twitter_simulated_hours || 0}h | A:${data.twitter_actions_count}`)
+    prevTwitterRound.value = data.twitter_current_round
+  }
+  if (data.reddit_current_round > prevRedditRound.value) {
+    addLog(`[Community] R${data.reddit_current_round}/${data.total_rounds} | T:${data.reddit_simulated_hours || 0}h | A:${data.reddit_actions_count}`)
+    prevRedditRound.value = data.reddit_current_round
+  }
+
+  if (isActive(next)) {
+    startPolling()
+    return
+  }
+  stopPolling()
+  if (next === previous) return
+  actionError.value = null
+  copyState.value = 'copy'
+  fetchRunStatusDetail()
+  if (next === 'completed') addLog(t('log.simCompleted'))
+  else if (next === 'stopped') addLog(data.error ? t('log.simEndedEarly', { error: data.error }) : t('log.simStoppedSuccess'))
+  else if (next === 'failed') addLog(t('log.simFailed') + (data.error ? `: ${data.error}` : ''))
+  if (isFinished(next)) findReport()
+}
+
 const fetchRunStatus = async () => {
-  if (!props.simulationId) return
-  
+  const current = generation
   try {
     const res = await getRunStatus(props.simulationId)
-    
-    if (res.success && res.data) {
-      const data = res.data
-      connectionError.value = null
-      
-      runStatus.value = data
-      
-      // 分别检测各平台的轮次变化并输出日志
-      if (data.twitter_current_round > prevTwitterRound.value) {
-        addLog(`[Plaza] R${data.twitter_current_round}/${data.total_rounds} | T:${data.twitter_simulated_hours || 0}h | A:${data.twitter_actions_count}`)
-        prevTwitterRound.value = data.twitter_current_round
-      }
-      
-      if (data.reddit_current_round > prevRedditRound.value) {
-        addLog(`[Community] R${data.reddit_current_round}/${data.total_rounds} | T:${data.reddit_simulated_hours || 0}h | A:${data.reddit_actions_count}`)
-        prevRedditRound.value = data.reddit_current_round
-      }
-      
-      // 检测模拟是否已完成（通过 runner_status 或平台完成状态判断）
-      const isCompleted = data.runner_status === 'completed' || data.runner_status === 'stopped'
-      const isFailed = data.runner_status === 'failed'
-      
-      // runner_status is authoritative because the backend only publishes a
-      // terminal state after the Zep ingestion barrier has completed.
-      if (isFailed) {
-        addLog(t('log.simFailed') + (data.error ? `: ${data.error}` : ''))
-        startError.value = data.error || '本次推演未能完成，请检查连接后再决定是否重新运行。'
-        phase.value = -1
-        stopPolling()
-        emit('update-status', 'error')
-      } else if (isCompleted) {
-        addLog(t('log.simCompleted'))
-        phase.value = 2
-        stopPolling()
-        emit('update-status', 'completed')
-      }
-    }
+    if (current === generation && res.data) applyStatus(res.data)
   } catch (err) {
+    if (current !== generation) return
     connectionError.value = '暂时无法获取进度，后台任务可能仍在运行。恢复连接后继续查看，请不要重复启动。'
     console.warn('获取运行状态失败:', err)
   }
 }
 
-// 检查所有启用的平台是否已完成
-const checkPlatformsCompleted = (data) => {
-  // 如果没有任何平台数据，返回 false
-  if (!data) return false
-  
-  // 检查各平台的完成状态
-  const twitterCompleted = data.twitter_completed === true
-  const redditCompleted = data.reddit_completed === true
-  
-  // 如果至少有一个平台完成了，检查是否所有启用的平台都完成了
-  // 通过 actions_count 判断平台是否被启用（如果 count > 0 或 running 曾为 true）
-  const twitterEnabled = (data.twitter_actions_count > 0) || data.twitter_running || twitterCompleted
-  const redditEnabled = (data.reddit_actions_count > 0) || data.reddit_running || redditCompleted
-  
-  // 如果没有任何平台被启用，返回 false
-  if (!twitterEnabled && !redditEnabled) return false
-  
-  // 检查所有启用的平台是否都已完成
-  if (twitterEnabled && !twitterCompleted) return false
-  if (redditEnabled && !redditCompleted) return false
-  
-  return true
-}
-
 const fetchRunStatusDetail = async () => {
-  if (!props.simulationId) return
-  
+  const current = generation
   try {
     const res = await getRunStatusDetail(props.simulationId)
-    
-    if (res.success && res.data) {
-      // 使用 all_actions 获取完整的动作列表
-      const serverActions = res.data.all_actions || []
-      
-      // 增量添加新动作（去重）
-      let newActionsAdded = 0
-      serverActions.forEach(action => {
-        // 生成唯一ID
-        const actionId = action.id || `${action.timestamp}-${action.platform}-${action.agent_id}-${action.action_type}`
-        
-        if (!actionIds.value.has(actionId)) {
-          actionIds.value.add(actionId)
-          allActions.value.push({
-            ...action,
-            _uniqueId: actionId
-          })
-          newActionsAdded++
-        }
-      })
-      
-      // 不自动滚动，让用户自由查看时间轴
-      // 新动作会在底部追加
-    }
+    if (current !== generation) return
+
+    // 使用 all_actions 获取完整的动作列表
+    const serverActions = res.data?.all_actions || []
+
+    // 增量添加新动作（去重）
+    serverActions.forEach(action => {
+      const actionId = action.id || `${action.timestamp}-${action.platform}-${action.agent_id}-${action.action_type}`
+      if (!actionIds.value.has(actionId)) {
+        actionIds.value.add(actionId)
+        // 不自动滚动，让用户自由查看时间轴
+        allActions.value.push({ ...action, _uniqueId: actionId })
+      }
+    })
   } catch (err) {
     console.warn('获取详细状态失败:', err)
+  }
+}
+
+// 跑完后服务器可能会自己开始写报告，多查几次
+const findReport = async () => {
+  const current = generation
+  const tries = props.settings.autoReport && status.value === 'completed' ? 5 : 1
+  for (let attempt = 0; attempt < tries; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 2000))
+    if (current !== generation) return
+    try {
+      const report = (await getReportBySimulation(props.simulationId)).data
+      if (current !== generation) return
+      // 失败的报告留着「开始生成」按钮，点了会接着写
+      if (report?.report_id && !report.stale && report.status !== 'failed') reportId.value = report.report_id
+      if (report?.report_id) return
+    } catch {
+      // 404：还没有报告
+    }
   }
 }
 
@@ -666,6 +664,11 @@ const handleNextStep = async () => {
     return
   }
 
+  if (reportId.value) {
+    router.push({ name: 'Report', params: { reportId: reportId.value } })
+    return
+  }
+
   if (isGeneratingReport.value) {
     addLog(t('log.reportRequestSent'))
     return
@@ -706,55 +709,36 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
-const attachOrStart = async () => {
+// 打开页面：没跑过才自动开始，其他情况只显示现状
+const load = async (autoStart) => {
   stopPolling()
   connectionError.value = null
+  const current = generation
   try {
-    const res = await getRunStatus(props.simulationId)
-    const data = res.data || {}
-    runStatus.value = data
+    const data = (await getRunStatus(props.simulationId)).data || {}
+    if (current !== generation) return
     if (!data.runner_status || data.runner_status === 'idle') {
-      await doStartSimulation(false)
+      runStatus.value = data
+      if (autoStart) await start(props.settings, false)
       return
     }
-    phase.value = ['completed', 'stopped'].includes(data.runner_status) ? 2 : data.runner_status === 'failed' ? -1 : 1
-    await fetchRunStatus()
-    await fetchRunStatusDetail()
-    if (phase.value === 1) {
-      startStatusPolling()
-      startDetailPolling()
-    }
+    applyStatus(data)
+    if (isActive(data.runner_status)) await fetchRunStatusDetail()
   } catch {
     connectionError.value = '连接未恢复。请回工作台检查引擎状态；本次记录未被清空。'
-  }
-}
-
-const requestStop = () => {
-  if (window.confirm('结束当前推演并保存已产生的记录？实时采访环境会关闭。')) handleStopSimulation()
-}
-
-const retrySimulation = async () => {
-  try {
-    const latest = await getRunStatus(props.simulationId)
-    if (latest.data?.runner_status !== 'failed') {
-      startError.value = null
-      await attachOrStart()
-      return
-    }
-    if (window.confirm('重新运行会替换本次推演结果，并重新调用模型。建议先在工作台备份记录。确定继续？')) doStartSimulation(true)
-  } catch {
-    connectionError.value = '无法确认后台状态，请先恢复连接，再决定是否重新运行。'
   }
 }
 
 onMounted(() => {
   addLog(t('log.step3Init'))
   if (props.simulationId) {
-    attachOrStart()
+    load(true)
   }
 })
 
 onUnmounted(() => {
+  disposed = true
+  generation += 1
   stopPolling()
 })
 </script>
@@ -763,6 +747,11 @@ onUnmounted(() => {
 .run-notice { display:flex; gap:12px; justify-content:space-between; padding:11px 24px; background:#f0f7f2; border-bottom:1px solid #dce9df; color:#38654f; font:13px/1.6 'Segoe UI','Microsoft YaHei',sans-serif; }
 .run-notice.failure { background:#fff4ec; color:#99501e; }
 .notice-retry { background:none; border:1px solid currentColor; border-radius:5px; padding:3px 10px; color:inherit; white-space:nowrap; cursor:pointer; }
+.run-hints { padding:8px 24px; background:#fffaf0; border-bottom:1px solid #efe2c0; color:#75571e; font-size:13px; line-height:1.7; }
+.run-hints p { margin:0; }
+.run-detail { padding:8px 24px; border-bottom:1px solid #EAEAEA; font-size:12px; color:#666; }
+.run-detail summary { cursor:pointer; }
+.run-detail pre { max-height:160px; overflow:auto; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .simulation-panel {
   height: 100%;
   display: flex;

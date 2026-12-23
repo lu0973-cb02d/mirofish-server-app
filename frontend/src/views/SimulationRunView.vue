@@ -53,7 +53,7 @@
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <Step3Simulation
           :simulationId="currentSimulationId"
-          :maxRounds="maxRounds"
+          :settings="settings"
           :minutesPerRound="minutesPerRound"
           :projectData="projectData"
           :graphData="graphData"
@@ -76,6 +76,7 @@ import Step3Simulation from '../components/Step3Simulation.vue'
 import { getProject, getGraphData } from '../api/graph'
 import { getSimulation, getSimulationConfig, stopSimulation, closeSimulationEnv, getEnvStatus } from '../api/simulation'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
+import { readRunSettings } from '../utils/runStatus'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -92,14 +93,14 @@ const viewMode = ref('split')
 
 // Data State
 const currentSimulationId = ref(route.params.simulationId)
-// 直接在初始化时从 query 参数获取 maxRounds，确保子组件能立即获取到值
-const maxRounds = ref(route.query.maxRounds ? parseInt(route.query.maxRounds) : null)
+// 直接在初始化时从 query 参数获取开跑设置，确保子组件能立即获取到值
+const settings = readRunSettings(route.query)
 const minutesPerRound = ref(30) // 默认每轮30分钟
 const projectData = ref(null)
 const graphData = ref(null)
 const graphLoading = ref(false)
 const systemLogs = ref([])
-const currentStatus = ref('processing') // processing | completed | error
+const currentStatus = ref('processing') // processing | organizing | completed | ended | stopped | error
 
 // --- Computed Layout Styles ---
 const leftPanelStyle = computed(() => {
@@ -120,12 +121,17 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  if (currentStatus.value === 'error') return '需要处理'
-  if (currentStatus.value === 'completed') return '推演完成'
-  return '推演进行中'
+  return t({
+    organizing: 'step3.headerOrganizing',
+    completed: 'step3.headerCompleted',
+    ended: 'step3.headerEnded',
+    stopped: 'step3.headerStopped',
+    error: 'step3.headerError'
+  }[currentStatus.value] || 'step3.headerRunning')
 })
 
-const isSimulating = computed(() => currentStatus.value === 'processing')
+// 整理图谱时图谱还在变化，继续刷新
+const isSimulating = computed(() => ['processing', 'organizing'].includes(currentStatus.value))
 
 // --- Helpers ---
 const addLog = (msg) => {
@@ -150,6 +156,11 @@ const toggleMaximize = (target) => {
 }
 
 const handleGoBack = async () => {
+  // 整理图谱时直接返回：关闭采访环境或再停一次，都可能打断整理
+  if (currentStatus.value === 'organizing') {
+    router.push({ name: 'Simulation', params: { simulationId: currentSimulationId.value } })
+    return
+  }
   if (!window.confirm('返回环境设置会结束当前推演及采访环境，已产生的记录会保留。确定返回？')) return
   // 在返回 Step 2 之前，先关闭正在运行的模拟
   addLog(t('log.preparingGoBack'))
@@ -180,13 +191,14 @@ const handleGoBack = async () => {
       }
     } else {
       // 环境未运行，检查是否需要停止进程
-      if (isSimulating.value) {
+      if (currentStatus.value === 'processing') {
         addLog(t('log.stoppingSimProcess'))
         try {
           await stopSimulation({ simulation_id: currentSimulationId.value })
           addLog(t('log.simStopped'))
         } catch (err) {
-          addLog(t('log.stopSimFailed', { error: err.message }))
+          // 202：已经停下，正在整理图谱，不是失败
+          addLog(err.pending ? err.message : t('log.stopSimFailed', { error: err.message }))
         }
       }
     }
@@ -303,9 +315,8 @@ watch(isSimulating, (newValue) => {
 onMounted(() => {
   addLog(t('log.simRunViewInit'))
   
-  // 记录 maxRounds 配置（值已在初始化时从 query 参数获取）
-  if (maxRounds.value) {
-    addLog(t('log.customRounds', { rounds: maxRounds.value }))
+  if (settings.maxRounds) {
+    addLog(t('log.customRounds', { rounds: settings.maxRounds }))
   }
   
   loadSimulationData()
@@ -425,8 +436,8 @@ onUnmounted(() => {
   background: #CCC;
 }
 
-.status-indicator.processing .dot { background: #FF5722; animation: pulse 1s infinite; }
-.status-indicator.completed .dot { background: #4CAF50; }
+.status-indicator.processing .dot, .status-indicator.organizing .dot { background: #FF5722; animation: pulse 1s infinite; }
+.status-indicator.completed .dot, .status-indicator.stopped .dot, .status-indicator.ended .dot { background: #4CAF50; }
 .status-indicator.error .dot { background: #F44336; }
 
 @keyframes pulse { 50% { opacity: 0.5; } }
