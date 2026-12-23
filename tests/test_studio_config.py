@@ -106,6 +106,25 @@ def test_url_normalizes_only_endpoint_suffixes(address, normalized):
     assert normalize_base_url(address) == normalized
 
 
+def test_the_first_usable_connection_is_put_to_use(store):
+    for start, message in ((lambda: store.runtime_selection(), "请先添加一个 Zep 连接。"),
+                           (lambda: store.runtime_model(), "请先添加一个模型。")):
+        with pytest.raises(ConfigError, match=message):
+            start()
+    store.save_zep({"name": "empty"})
+    store.save_zep({"name": "off", "key": "off-fixture-key", "enabled": False})
+    store.save_model(model_payload(model=""))
+    store.save_model(model_payload(enabled=False))
+    assert store.public()["active_zep_id"] == store.public()["active_model_id"] == ""
+    with pytest.raises(ConfigError, match="请先把一个 Zep 连接设为当前。"):
+        store.runtime_selection()
+    model, zep = store.save_model(model_payload()), store.save_zep({"name": "first", "key": "first-fixture-key"})
+    store.save_model(model_payload(name="later")), store.save_zep({"name": "later", "key": "later-fixture-key"})
+    assert store.public()["routing"]["default"] == [{"source": model["id"], "model": ""}]
+    selected = store.runtime_selection()
+    assert (selected["model"]["id"], selected["zep"]["id"]) == (model["id"], zep["id"])
+
+
 def test_activation_deletion_and_candidate_order(store):
     blank = store.save_model(model_payload(model="", key=""))
     with pytest.raises(ConfigError, match="模型"):

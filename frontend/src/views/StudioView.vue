@@ -407,7 +407,7 @@ async function saveModel() {
     const saved = config.models.find(item => item.id === (modelForm.id || data?.id || data?.model?.id)) || config.models.find(item => !previousIds.has(item.id) && item.name === modelForm.name && item.base_url === modelForm.base_url && item.model === modelForm.model)
     if (saved) modelForm.id = saved.id
     await nextTick()
-    modelFeedback.value = { type: 'success', message: saved?.id === config.active_model_id ? '当前预设已更新，新任务将使用更新后的配置。' : '预设已保存。点击对应卡片的「设为当前」即可使用。' }
+    modelFeedback.value = { type: 'success', message: saved?.id !== config.active_model_id ? '预设已保存。点击对应卡片的「设为当前」即可使用。' : previousIds.has(saved?.id) ? '当前预设已更新，新任务将使用更新后的配置。' : '预设已保存，并设为当前模型。' }
     return data
   }, '模型预设已保存。')
 }
@@ -459,7 +459,7 @@ async function saveZep() {
     const saved = config.zep.find(item => item.id === (zepForm.id || data?.id || data?.connection?.id)) || config.zep.find(item => !previousIds.has(item.id) && item.name === zepForm.name && item.group === zepForm.group)
     if (saved) zepForm.id = saved.id
     await nextTick()
-    zepFeedback.value = { type: 'success', message: 'Zep 连接已保存，可在连接卡片设为当前使用。' }
+    zepFeedback.value = { type: 'success', message: saved?.id !== config.active_zep_id ? 'Zep 连接已保存，可在连接卡片设为当前使用。' : previousIds.has(saved?.id) ? '当前 Zep 连接已更新。' : 'Zep 连接已保存，并设为当前连接。' }
     return data
   }, 'Zep 连接已保存。')
 }

@@ -162,13 +162,14 @@ def test_discovery_uses_saved_key_but_draft_values_are_not_persisted(workbench, 
 
 
 def test_busy_engine_allows_saving_an_inactive_preset_but_blocks_activation(workbench):
+    current = add_model(workbench)
     workbench.engine.state.update(healthy=True, owned=True, busy=True, state="running")
     saved = call(workbench, "/studio-api/models", method="POST", body={
         "name": "Later", "base_url": "https://later.invalid/v1", "model": "later-chat", "key": MODEL_KEY})
     assert saved.status_code == 200
     response = call(workbench, f"/studio-api/models/{saved.json['data']['id']}/activate", method="POST", body={})
     assert response.status_code == 409
-    assert workbench.store.public()["active_model_id"] == ""
+    assert workbench.store.public()["active_model_id"] == current["id"]
     assert "apply_config" not in workbench.engine.calls
 
 
@@ -224,19 +225,17 @@ def test_successful_activation_applies_once_without_restarting_engine(workbench)
 def test_failed_activation_rolls_back_even_the_first_selection(workbench, kind, has_previous):
     active_field = "active_model_id" if kind == "models" else "active_zep_id"
     if kind == "models":
-        save = lambda name: add_model(workbench, name=name)
-        activate = workbench.store.activate_model
+        save, delete = lambda name: add_model(workbench, name=name), workbench.store.delete_model
     else:
         save = lambda name: workbench.store.save_zep({"name": name, "key": ZEP_KEY})
-        activate = workbench.store.activate_zep
-    previous = save("previous") if has_previous else None
-    if previous:
-        activate(previous["id"])
-    chosen = save("chosen")
+        delete = workbench.store.delete_zep
+    previous, chosen = save("previous"), save("chosen")
+    if not has_previous:
+        delete(previous["id"])  # leaves nothing selected
     workbench.engine.failure = EngineError("配置应用失败（测试故障）")
     response = call(workbench, f"/studio-api/{kind}/{chosen['id']}/activate", method="POST", body={})
     assert response.status_code == 409
-    assert workbench.store.public()[active_field] == (previous["id"] if previous else "")
+    assert workbench.store.public()[active_field] == (previous["id"] if has_previous else "")
 
 
 def test_active_profile_deletion_is_blocked_while_engine_is_running(workbench):

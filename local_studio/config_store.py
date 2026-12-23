@@ -620,7 +620,8 @@ class ConfigStore:
     @staticmethod
     def _find(data: dict, kind: str, identifier: Any) -> dict:
         if not isinstance(identifier, str) or not identifier:
-            raise ConfigError("请先选择一组配置。")
+            what = "模型" if kind == "models" else " Zep 连接"
+            raise ConfigError(f"请先把一个{what}设为当前。" if data[kind] else f"请先添加一个{what}。")
         item = next((item for item in data[kind] if item["id"] == identifier), None)
         if item is None:
             raise ConfigError("所选配置不存在，可能已被删除，请刷新后重试。")
@@ -745,9 +746,15 @@ class ConfigStore:
                 data[kind][data[kind].index(existing)] = item
             else:
                 data[kind].append(item)
+            usable = existing is None and item["enabled"]
             if kind == "models":
-                # A new model only joins an order when the user puts it there.
+                # A new model only joins an order when the user puts it there, or when there is nothing to use yet.
                 self._sync_active(data)
+                if usable and item["model"] and not data["routing"]["default"]:
+                    data["routing"]["default"] = [{"source": item["id"], "model": ""}]
+                    self._sync_active(data)
+            elif usable and item["key_enc"] and not data["active_zep_id"]:
+                data["active_zep_id"] = item["id"]
             # Disabling an active Zep profile must never silently select another key.
             elif not item["enabled"] and data["active_zep_id"] == item["id"]:
                 data["active_zep_id"] = ""
