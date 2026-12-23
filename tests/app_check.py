@@ -55,6 +55,18 @@ def until(what: str, check, seconds: float = 30):
         time.sleep(0.5)
 
 
+def insist(what: str, act, check):
+    """点一下，没反应就再点。系统自己的窗口或键盘还在收起时，点击会被它丢掉，人也会再点一次。"""
+    for attempt in range(3):
+        try:
+            act()
+            return until(what, check, 12)
+        except AssertionError:
+            if attempt == 2:
+                raise
+            print(f"没反应，再点一次：{what}", flush=True)
+
+
 def shot(name: str) -> None:
     shot.count = getattr(shot, "count", 0) + 1
     picture = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
@@ -209,11 +221,14 @@ def contrast(top: int, bottom: int) -> tuple[int, int]:
 
 
 def legible(what: str) -> None:
-    """状态栏和导航栏上的图标要和底色分得开。"""
+    """状态栏和导航栏上的图标要和底色分得开。App 刚打开时，系统过一会儿才把图标重画成深色。"""
     for kind, name in (("top", "状态栏"), ("bottom", "导航栏")):
         if limit := bar(kind):
-            strip = contrast(*limit)
-            clear = max(strip) - min(strip) > 80
+            for _ in range(5):
+                strip = contrast(*limit)
+                if clear := max(strip) - min(strip) > 80:
+                    break
+                time.sleep(2)
             print(f"{what}：{name}的明暗 {min(strip)}–{max(strip)}{'' if clear else '，图标看不清'}")
             if not clear:
                 COVERED.append(f"{what}的{name}图标看不清")
@@ -388,8 +403,7 @@ def main(name: str) -> None:
     time.sleep(1)
     shot("分享")
     shell("input keyevent KEYCODE_BACK")
-    page.tap("button", "保存为 Markdown")
-    see("save", "保存")
+    insist("系统的保存窗口", lambda: page.tap("button", "保存为 Markdown"), lambda: any(name.lower() in ("save", "保存") for name, _, _ in texts()))
     shot("保存")
     press("save", "保存")
     page.says("已保存")
@@ -401,8 +415,7 @@ def main(name: str) -> None:
     shell("settings put secure show_ime_with_hard_keyboard 1")
     page.tap("button", "进入互动")
     time.sleep(8 if api >= 33 else 1)   # 复制后左下角有几秒系统的预览
-    page.tap("#ask")
-    until("键盘弹出", lambda: bar("keyboard"))
+    insist("键盘弹出", lambda: page.tap("#ask"), lambda: bar("keyboard"))
     time.sleep(1)
     shot("键盘")
     clear_of_bars(page, "对话页", top=".who-bar", bottom=".composer button")
@@ -416,8 +429,7 @@ def main(name: str) -> None:
     shot("回答")
 
     step("返回键：先收键盘，再一页一页退回，最后回到桌面")
-    page.tap("#ask")
-    until("键盘弹出", lambda: bar("keyboard"))
+    insist("键盘弹出", lambda: page.tap("#ask"), lambda: bar("keyboard"))
     shell("input keyevent KEYCODE_BACK")
     until("键盘收起", lambda: not bar("keyboard"))
     assert page.js("location.hash").startswith("#/chat/")

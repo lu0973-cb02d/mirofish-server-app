@@ -28,10 +28,14 @@ jobs:
           - {api: 31, image: google_apis}
           - {api: 33, image: google_apis}
           - {api: 36, image: google_apis}
+          - {api: 31, image: google_apis, copy: b}
           - {api: 33, image: google_apis, copy: b}
           - {api: 33, image: google_apis, copy: c}
+          - {api: 33, image: google_apis, copy: d}
           - {api: 36, image: google_apis, copy: b}
           - {api: 36, image: google_apis, copy: c}
+          - {api: 36, image: google_apis, copy: d}
+          - {api: 36, image: google_apis, copy: e}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
