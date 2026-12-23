@@ -1,17 +1,21 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { request, post, get, watchProject } from '../api.js'
 import { isNewServer } from '../compat.js'
 import { readSetupFile } from '../pocketSetup.js'
+import { readCache, writeCache, removeCache } from '../cache.js'
 import { toast, tick } from '../ui.js'
 
 const router = useRouter()
-const name = ref('')
-const question = ref('')
+// 去别的 App 抄材料时，系统可能把这个 App 结束掉。写了一半的先存在手机上，选好的文件存不了
+const draft = readCache('draft')
+const name = ref(draft?.name || '')
+const question = ref(draft?.question || '')
 const files = ref([])
 const pasting = ref(false)
-const pasted = ref('')
+const pasted = ref(draft?.pasted || '')
+watch([name, question, pasted], () => writeCache('draft', { name: name.value, question: question.value, pasted: pasted.value }))
 const phase = ref('')          // '' | analyzing | building
 const error = ref('')
 const model = ref('')
@@ -70,6 +74,7 @@ async function submit() {
       }
       throw e
     }
+    removeCache('draft')
     phase.value = 'building'
     try { await post('/api/graph/build', { project_id: res.project_id, auto_prepare: true }, { timeout: 120000 }) }
     catch (e) { toast('材料已分析好，但开始构建时出错：' + e.message + '。请在详情页点"构建图谱"。', 'bad') }
