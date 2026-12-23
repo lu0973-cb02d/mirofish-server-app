@@ -70,9 +70,28 @@ class _EpisodeApi:
 
     def get(self, uuid_: str):
         self._owner.record("episode.get", uuid_=uuid_)
+        self._require(uuid_)
+        return SimpleNamespace(uuid_=uuid_, processed=True)
+
+    def _require(self, uuid_: str):
         if uuid_ not in self._owner.episodes:
             raise NotFoundError(body={"message": "episode not found"})
-        return SimpleNamespace(uuid_=uuid_, processed=True)
+        return self._owner.episodes[uuid_]
+
+    def get_by_graph_id(self, graph_id: str, *, lastn: int | None = None):
+        self._owner.record("episode.get_by_graph_id", graph_id=graph_id, lastn=lastn)
+        ids = self._owner.require_graph(graph_id)["episodes"]
+        return SimpleNamespace(episodes=[
+            SimpleNamespace(uuid_=item, content=self._owner.episodes[item]["data"], processed=True,
+                            metadata=self._owner.episodes[item]["metadata"])
+            for item in (ids[-lastn:] if lastn else ids)])
+
+    def delete(self, uuid_: str):
+        self._owner.record("episode.delete", uuid_=uuid_)
+        graph_id = self._require(uuid_)["graph_id"]
+        with self._owner.lock:
+            del self._owner.episodes[uuid_]
+            self._owner.graphs[graph_id]["episodes"].remove(uuid_)
 
 
 class _GraphApi:
@@ -110,12 +129,14 @@ class _GraphApi:
             self._owner.require_graph(graph_id)["ontology"] = {
                 "entities": sorted((entities or {}).keys()), "edges": sorted((edges or {}).keys())}
 
-    def add(self, *, graph_id: str, type: str = "text", data: str = "", **_kwargs):
+    def add(self, *, graph_id: str, type: str = "text", data: str = "", metadata=None, **_kwargs):
         self._owner.record("graph.add", graph_id=graph_id, type=type, data=data)
         graph = self._owner.require_graph(graph_id)
+        if self._owner.add_fails is not None:
+            raise self._owner.add_fails
         episode_uuid = _new_id()
         with self._owner.lock:
-            self._owner.episodes[episode_uuid] = {"graph_id": graph_id, "data": data}
+            self._owner.episodes[episode_uuid] = {"graph_id": graph_id, "data": data, "metadata": metadata or {}}
             graph["episodes"].append(episode_uuid)
         return SimpleNamespace(uuid_=episode_uuid, processed=True)
 
@@ -145,7 +166,7 @@ class _BatchApi:
         with self._owner.lock:
             for item in items:
                 episode_uuid = _new_id()
-                self._owner.episodes[episode_uuid] = {"graph_id": item.graph_id, "data": item.data}
+                self._owner.episodes[episode_uuid] = {"graph_id": item.graph_id, "data": item.data, "metadata": {}}
                 detail = SimpleNamespace(sequence_index=len(batch["items"]), episode_uuid=episode_uuid,
                                          source_uuid=episode_uuid, status="succeeded", graph_id=item.graph_id)
                 batch["items"].append(detail)
@@ -190,6 +211,7 @@ class FakeZep:
         self.batches: dict[str, dict[str, Any]] = {}
         self.episodes: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, dict]] = []
+        self.add_fails: Exception | None = None  # every graph.add raises this while it is set
         self.lock = threading.RLock()
         self._counter = itertools.count(1)
         self.graph = _GraphApi(self)

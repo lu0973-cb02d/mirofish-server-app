@@ -23,7 +23,7 @@ from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
 from ..models.task import TaskManager, TaskStatus
 from ..models.project import ProjectManager, ProjectStatus
 from ..services.simulation_manager import SimulationManager
-from ..services.simulation_runner import SimulationRunner, RunnerStatus
+from ..services.simulation_runner import ACTIVE_STATUSES, SimulationRunner
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.llm_client import LLMResponseError
 
@@ -38,38 +38,14 @@ class GraphInUseError(RuntimeError):
 
 
 def _active_graph_consumers(graph_id: str) -> list[str]:
-    active = {
-        f"report:{reader_id}"
-        for reader_id in get_graph_readers(graph_id)
-    }
-    for simulation_id in ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id):
-        finalization_lock = SimulationRunner._finalization_lock(simulation_id)
-        if not finalization_lock.acquire(blocking=False):
-            active.add(simulation_id)
-            continue
-        try:
-            run_state = SimulationRunner.get_run_state(simulation_id)
-            if run_state and run_state.runner_status == RunnerStatus.FAILED:
-                # reset/delete is the explicit recovery path for an incomplete,
-                # non-replayable write. Serialize it against a retry drain.
-                ZepGraphMemoryManager.discard_inactive_updater(simulation_id)
-                SimulationRunner._graph_memory_enabled.pop(simulation_id, None)
-                continue
-            active.add(simulation_id)
-        finally:
-            finalization_lock.release()
-    active_runner_statuses = {
-        RunnerStatus.STARTING,
-        RunnerStatus.RUNNING,
-        RunnerStatus.PAUSED,
-        RunnerStatus.STOPPING,
-    }
+    """正在用这个图谱的推演和报告。有它们在，图谱不能删也不能重建。"""
+    active = {f"report:{reader_id}" for reader_id in get_graph_readers(graph_id)}
+    active.update(ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id))
     for simulation in SimulationManager().list_simulations():
-        if simulation.graph_id != graph_id:
-            continue
-        run_state = SimulationRunner.get_run_state(simulation.simulation_id)
-        if run_state and run_state.runner_status in active_runner_statuses:
-            active.add(simulation.simulation_id)
+        if simulation.graph_id == graph_id:
+            run_state = SimulationRunner.get_run_state(simulation.simulation_id)
+            if run_state and run_state.runner_status in ACTIVE_STATUSES:
+                active.add(simulation.simulation_id)
     return sorted(active)
 
 

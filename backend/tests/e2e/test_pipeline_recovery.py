@@ -11,6 +11,9 @@ import pytest
 
 from app.services.simulation_runner import SimulationRunner
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from action_logger import PlatformActionLogger  # noqa: E402
+
 STUB = Path(__file__).parent / "stub_scripts" / "run_parallel_simulation.py"
 
 
@@ -24,6 +27,13 @@ def crash_scene(pipeline, ids, *, rounds_done=3, orphan=False):
             cwd=sim, env={**os.environ, "STUB_ROUND_DELAY": "0.3"}, start_new_session=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)  # let it write a few rounds
+    else:
+        for platform in ("twitter", "reddit"):
+            log = PlatformActionLogger(platform, str(sim))
+            for number in range(1, rounds_done + 1):
+                log.log_round_start(number, number)
+                log.log_action(number, 0, "林岚", "CREATE_POST", {"content": "旧"}, success=True)
+                log.log_round_end(number, 1, number, number, 0)
     (sim / "run_state.json").write_text(json.dumps({
         "runner_status": "running", "current_round": rounds_done, "total_rounds": 10,
         "twitter_running": True, "reddit_running": True, "started_at": "2026-01-01T00:00:00",
@@ -35,26 +45,22 @@ def crash_scene(pipeline, ids, *, rounds_done=3, orphan=False):
     return sim, process
 
 
-def test_an_interrupted_run_is_reported_as_failed_with_a_clear_reason(pipeline):
+def test_an_interrupted_run_keeps_its_rounds_and_says_what_happened(pipeline):
     ids = pipeline.prepared_simulation()
     crash_scene(pipeline, ids, rounds_done=3)
 
     status = pipeline.run_status(ids["simulation_id"])
 
-    assert status["runner_status"] == "failed"
+    assert status["runner_status"] == "stopped"
     assert status["twitter_running"] is False and status["reddit_running"] is False
     assert "中断" in status["error"] and "3/10" in status["error"]
     # The simulation record agrees, so the studio inventory is not misleading.
-    assert pipeline.get(f"/api/simulation/{ids['simulation_id']}")["status"] == "failed"
+    assert pipeline.get(f"/api/simulation/{ids['simulation_id']}")["status"] == "stopped"
 
 
 def test_an_interrupted_run_can_be_rerun_from_the_prepared_state(pipeline):
     ids = pipeline.prepared_simulation()
     sim, _ = crash_scene(pipeline, ids)
-    (sim / "twitter").mkdir(exist_ok=True)
-    (sim / "twitter" / "actions.jsonl").write_text(
-        json.dumps({"round": 3, "agent_id": 0, "agent_name": "旧", "action_type": "CREATE_POST",
-                    "action_args": {}, "success": True}) + "\n", encoding="utf-8")
     calls_before = len(pipeline.llm.requests)
 
     pipeline.start(ids["simulation_id"], max_rounds=2, force=True)
@@ -76,7 +82,7 @@ def test_an_orphaned_simulation_process_is_stopped_so_it_stops_spending(pipeline
 
         status = pipeline.run_status(ids["simulation_id"])
 
-        assert status["runner_status"] == "failed"
+        assert status["runner_status"] == "stopped"
         deadline = time.time() + 10
         while orphan.poll() is None and time.time() < deadline:
             time.sleep(0.1)
@@ -97,7 +103,7 @@ def test_an_unrelated_process_with_a_recycled_pid_is_left_alone(pipeline):
         (sim / "run_state.json").write_text(json.dumps(state), encoding="utf-8")
         SimulationRunner._run_states.clear()
 
-        assert pipeline.run_status(ids["simulation_id"])["runner_status"] == "failed"
+        assert pipeline.run_status(ids["simulation_id"])["runner_status"] == "stopped"
 
         time.sleep(0.5)
         assert bystander.poll() is None, "a process that is not this simulation was terminated"

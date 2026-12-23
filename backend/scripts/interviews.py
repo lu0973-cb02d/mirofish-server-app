@@ -11,7 +11,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional
 
 # platform -> answers {agent_id: prompt} with {agent_id: {"response": ...} or {"error": ...}}
 Ask = Callable[[Dict[int, str]], Awaitable[Dict[int, Dict[str, Any]]]]

@@ -22,6 +22,12 @@ _REPLACE_DELAY_SECONDS = 0.05
 def write_json_atomic(path: str | os.PathLike[str], data: Any, *, indent: int | None = 2) -> None:
     """Replace ``path`` with the JSON encoding of ``data`` in one step."""
 
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=indent))
+
+
+def write_text_atomic(path: str | os.PathLike[str], text: str) -> None:
+    """Replace ``path`` with ``text`` in one step."""
+
     target = os.path.abspath(os.fspath(path))
     directory = os.path.dirname(target)
     os.makedirs(directory, exist_ok=True)
@@ -32,7 +38,7 @@ def write_json_atomic(path: str | os.PathLike[str], data: Any, *, indent: int | 
     )
     try:
         with handle:
-            json.dump(data, handle, ensure_ascii=False, indent=indent)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         for attempt in range(_REPLACE_ATTEMPTS):

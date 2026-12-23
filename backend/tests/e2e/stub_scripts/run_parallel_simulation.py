@@ -4,18 +4,22 @@ The real script drives camel-oasis, which downloads recommendation models and
 needs a live LLM, so it cannot run in CI. This stub honours the same process
 contract the Flask side depends on and keeps everything else real:
 
-* CLI flags: ``--config``, ``--max-rounds``, ``--no-wait``
+* CLI flags: ``--config``, ``--max-rounds``, ``--max-calls``, ``--twitter-only``,
+  ``--reddit-only``, ``--no-wait``
 * ``<platform>/actions.jsonl`` written through the real ``action_logger``
 * ``env_status.json`` and the ``ipc_commands``/``ipc_responses`` directories,
   with the same command and response shapes as ``ParallelIPCHandler``
 
-Environment knobs: ``STUB_ROUND_DELAY`` (seconds per round) and
-``STUB_CRASH_AT_ROUND`` (exit with status 3 after that round started).
+Environment knobs: ``STUB_ROUND_DELAY`` (seconds per round), ``STUB_CRASH_AT_ROUND``
+(exit with status 3 after that round started) and ``STUB_FAIL_PLATFORM`` (that platform
+gives up after the first round, the way it does when the model turns every call down).
+SIGTERM ends the run early and still writes the closing events, like the real script.
 """
 
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 from datetime import datetime
@@ -25,9 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from action_logger import PlatformActionLogger  # noqa: E402  (real implementation)
 
 
-def write_status(directory: str, status: str) -> None:
+def write_status(directory: str, status: str, platforms) -> None:
+    alive = status == "alive"
     with open(os.path.join(directory, "env_status.json"), "w", encoding="utf-8") as handle:
-        json.dump({"status": status, "twitter_available": True, "reddit_available": True,
+        json.dump({"status": status, "twitter_available": alive and "twitter" in platforms,
+                   "reddit_available": alive and "reddit" in platforms, "idle_minutes": 180,
                    "timestamp": datetime.now().isoformat()}, handle)
 
 
@@ -68,7 +74,7 @@ def handle(directory: str, command: dict) -> bool:
                    interview_answer(item["agent_id"], item["prompt"], item.get("platform") or "twitter")
                    for item in interviews}
         respond(directory, command_id, "completed",
-                {"interviews_count": len(results), "results": results})
+                {"interviews_count": len(results), "results": results, "errors": {}})
     else:
         respond(directory, command_id, "failed", error=f"未知命令类型: {kind}")
     return True
@@ -78,8 +84,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
     parser.add_argument("--max-rounds", type=int)
+    parser.add_argument("--max-calls", type=int)
+    parser.add_argument("--twitter-only", action="store_true")
+    parser.add_argument("--reddit-only", action="store_true")
     parser.add_argument("--no-wait", action="store_true")
     args = parser.parse_args()
+    platforms = [p for p in ("twitter", "reddit") if not getattr(args, "reddit_only" if p == "twitter" else "twitter_only")]
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
 
     directory = os.path.dirname(os.path.abspath(args.config))
     config = json.load(open(args.config, encoding="utf-8"))
@@ -90,34 +102,50 @@ def main() -> int:
     agents = config.get("agent_configs", [])
     delay = float(os.environ.get("STUB_ROUND_DELAY", "0.05"))
     crash_at = int(os.environ.get("STUB_CRASH_AT_ROUND", "0"))
+    failing = os.environ.get("STUB_FAIL_PLATFORM", "")
 
-    loggers = {p: PlatformActionLogger(p, directory) for p in ("twitter", "reddit")}
+    loggers = {p: PlatformActionLogger(p, directory) for p in platforms}
     for logger in loggers.values():
-        logger.log_simulation_start(config)
+        logger.log_simulation_start(config, rounds)
     totals = {p: 0 for p in loggers}
+    calls = {p: 0 for p in loggers}
+    done = {p: 0 for p in loggers}
+    outcomes = {}
     for round_number in range(1, rounds + 1):
         for platform, logger in loggers.items():
+            if platform in outcomes:
+                continue
             logger.log_round_start(round_number, round_number % 24)
             for agent in agents[:2]:
                 logger.log_action(round_number, agent["agent_id"], agent.get("entity_name", f"agent{agent['agent_id']}"),
                                   "CREATE_POST", {"content": f"第{round_number}轮的发言"}, success=True)
                 totals[platform] += 1
-            logger.log_round_end(round_number, min(len(agents), 2))
+                calls[platform] += 1
+            logger.log_round_end(round_number, min(len(agents), 2), round_number, calls[platform], 0)
+            done[platform] = round_number
+            if platform == failing:
+                outcomes[platform] = {"outcome": "stopped", "reason": "模型接口不接受当前的密钥。", "detail": "HTTP 401"}
+            elif args.max_calls and sum(calls.values()) >= args.max_calls:
+                logger.log_notice("limit", "到了模型调用次数上限。")
+                outcomes[platform] = {"outcome": "completed"}
         if crash_at and round_number >= crash_at:
             print("stub crashing on request", flush=True)
             return 3
+        if stop or len(outcomes) == len(loggers):
+            break
         time.sleep(delay)
     for platform, logger in loggers.items():
-        logger.log_simulation_end(rounds, totals[platform])
+        logger.log_simulation_end(done[platform], totals[platform], llm_requests=calls[platform], llm_failures=0,
+                                  **outcomes.get(platform, {"outcome": "stopped" if stop else "completed"}))
 
-    if args.no_wait:
+    if args.no_wait or stop:
         return 0
 
     os.makedirs(os.path.join(directory, "ipc_commands"), exist_ok=True)
     os.makedirs(os.path.join(directory, "ipc_responses"), exist_ok=True)
-    write_status(directory, "alive")
+    write_status(directory, "alive", platforms)
     running = True
-    while running:
+    while running and not stop:
         for name in sorted(os.listdir(os.path.join(directory, "ipc_commands"))):
             if not name.endswith(".json"):
                 continue
@@ -129,7 +157,7 @@ def main() -> int:
             if not running:
                 break
         time.sleep(0.1)
-    write_status(directory, "stopped")
+    write_status(directory, "stopped", platforms)
     return 0
 
 

@@ -16,7 +16,7 @@ class Failure(NamedTuple):
     retryable: bool = False
 
 
-QUOTA = Failure("quota", "模型账户的额度用完了或已欠费。充值或换一个模型来源后再重新推演。")
+QUOTA = Failure("quota", "模型账户的额度用完了或已欠费。充值或换一个模型来源后再试。")
 AUTH = Failure("auth", "模型接口不接受当前的密钥。请在模型设置里检查密钥，以及它有没有这个模型的权限。")
 MODEL = Failure("model", "模型接口找不到这个模型。请检查模型名称和接口地址。")
 CONTEXT = Failure("context", "内容超出了模型一次能读的长度。请换用上下文更长的模型，或减少轮数。")
@@ -26,10 +26,10 @@ NETWORK = Failure("network", "连不上模型服务。请检查网络和接口�
 SERVER = Failure("server", "模型服务出错，重试后仍然失败。过一会儿再试，或换一个来源。", True)
 FILTERED = Failure("filtered", "模型服务的内容审查拦下了请求。可以换一个来源，或调整资料和问题的措辞。")
 REJECTED = Failure("rejected", "模型服务拒绝了请求。常见原因是这个模型不支持函数调用，请换一个支持的模型。")
-NO_SOURCE = Failure("sources", "没有可用的模型来源。请在模型设置里添加并排好顺序，再重新推演。")
+NO_SOURCE = Failure("sources", "没有可用的模型来源。请在模型设置里添加并排好顺序后再试。")
 NO_TOOLS = Failure("no_tools", "模型一直没有按要求调用工具，角色没有产生任何行动。请换用支持函数调用的模型。")
 MEMORY = Failure("memory", "内存不够，推演进程被系统结束了。请减少同时进行的推演，或给服务器加内存。")
-DISK = Failure("disk", "磁盘空间不够了。清理空间后再重新推演。")
+DISK = Failure("disk", "磁盘空间不够了。清理空间后再试。")
 INSTALL = Failure("install", "推演组件不完整。请重新安装或更新服务端。")
 UNKNOWN = Failure("unknown", "推演进程意外退出。")
 
@@ -97,6 +97,12 @@ def classify(error: object) -> Failure:
         if pattern.search(text):
             return failure
     return REJECTED if status is not None else UNKNOWN
+
+
+def explain(error: object) -> str:
+    """One sentence for the user about a failed step. Without a known cause it is the error's own text."""
+    failure = classify(error)
+    return str(error) if failure.kind in ("unknown", "rejected") else failure.summary
 
 
 def _last_exception(log_tail: str) -> str:

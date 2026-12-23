@@ -15,12 +15,16 @@ from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import (
+    ACTIVE_STATUSES,
     SimulationRunner,
     RunnerStatus,
     SimulationStopPending,
 )
-from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
+from ..services.report_agent import ReportManager
+from ..services.report_jobs import active_report_task
+from ..services.zep_graph_memory_updater import GraphWrites
 from ..utils.atomic_io import write_json_atomic
+from ..utils.simulation_scripts import activity_schedule
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
 from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
@@ -34,12 +38,16 @@ _prepare_submission_locks = {}
 _prepare_submission_locks_guard = threading.Lock()
 
 
+def _refuse(message: str, status: int = 400, **details):
+    return jsonify({"success": False, "error": message, **details}), status
+
+
 def _get_default_platform(simulation_id: str) -> str:
     """
     根据模拟配置返回默认平台
 
-    读取 SimulationState 中的 enable_twitter / enable_reddit 设置，
-    返回该模拟实际使用的平台，而非硬编码 'reddit'。
+    只跑了一个平台时就是那个平台，否则读取 SimulationState 中的
+    enable_twitter / enable_reddit 设置，而非硬编码 'reddit'。
 
     Args:
         simulation_id: 模拟ID
@@ -48,6 +56,9 @@ def _get_default_platform(simulation_id: str) -> str:
         'twitter' 或 'reddit'
     """
     try:
+        run_state = SimulationRunner.get_run_state(simulation_id)
+        if run_state and run_state.platform != "parallel":
+            return run_state.platform
         manager = SimulationManager()
         state = manager._load_simulation_state(simulation_id)
         if state:
@@ -274,18 +285,23 @@ def create_simulation():
         }), 500
 
 
-def _check_simulation_prepared(simulation_id: str) -> tuple:
+# 每个平台的人设文件
+_PROFILE_FILES = {"twitter": "twitter_profiles.csv", "reddit": "reddit_profiles.json"}
+
+
+def _check_simulation_prepared(simulation_id: str, platform: str = "parallel") -> tuple:
     """
     检查模拟是否已经准备完成
     
     检查条件：
     1. state.json 存在且 status 为 "ready"
-    2. 必要文件存在：reddit_profiles.json, twitter_profiles.csv, simulation_config.json
+    2. 必要文件存在：simulation_config.json，以及要跑的平台的人设文件
     
-    注意：运行脚本(run_*.py)保留在 backend/scripts/ 目录，不再复制到模拟目录
+    注意：运行脚本保留在 backend/scripts/ 目录，不再复制到模拟目录
     
     Args:
         simulation_id: 模拟ID
+        platform: 只检查这个平台的人设，默认两个都检查
         
     Returns:
         (is_prepared: bool, info: dict)
@@ -303,8 +319,7 @@ def _check_simulation_prepared(simulation_id: str) -> tuple:
     required_files = [
         "state.json",
         "simulation_config.json",
-        "reddit_profiles.json",
-        "twitter_profiles.csv"
+        *(name for key, name in _PROFILE_FILES.items() if platform in (key, "parallel")),
     ]
     
     # 检查文件是否存在
@@ -345,7 +360,7 @@ def _check_simulation_prepared(simulation_id: str) -> tuple:
         # - completed: 运行完成，说明准备早就完成了
         # - stopped: 已停止，说明准备早就完成了
         # - failed: 运行失败（但准备是完成的）
-        prepared_statuses = ["ready", "preparing", "running", "completed", "stopped", "failed"]
+        prepared_statuses = ["ready", "preparing", "running", "stopping", "completed", "stopped", "failed"]
         if status in prepared_statuses and config_generated:
             # 获取文件统计信息
             profiles_file = os.path.join(simulation_dir, "reddit_profiles.json")
@@ -927,63 +942,9 @@ def list_simulations():
         }), 500
 
 
-def _get_report_id_for_simulation(simulation_id: str) -> str:
-    """
-    获取 simulation 对应的最新 report_id
-    
-    遍历 reports 目录，找出 simulation_id 匹配的 report，
-    如果有多个则返回最新的（按 created_at 排序）
-    
-    Args:
-        simulation_id: 模拟ID
-        
-    Returns:
-        report_id 或 None
-    """
-    import json
-    from datetime import datetime
-    
-    # reports 目录路径：backend/uploads/reports
-    # __file__ 是 app/api/simulation.py，需要向上两级到 backend/
-    reports_dir = os.path.join(Config.UPLOAD_FOLDER, 'reports')
-    if not os.path.exists(reports_dir):
-        return None
-    
-    matching_reports = []
-    
-    try:
-        for report_folder in os.listdir(reports_dir):
-            report_path = os.path.join(reports_dir, report_folder)
-            if not os.path.isdir(report_path):
-                continue
-            
-            meta_file = os.path.join(report_path, "meta.json")
-            if not os.path.exists(meta_file):
-                continue
-            
-            try:
-                with open(meta_file, 'r', encoding='utf-8') as f:
-                    meta = json.load(f)
-                
-                if meta.get("simulation_id") == simulation_id:
-                    matching_reports.append({
-                        "report_id": meta.get("report_id"),
-                        "created_at": meta.get("created_at", ""),
-                        "status": meta.get("status", "")
-                    })
-            except Exception:
-                continue
-        
-        if not matching_reports:
-            return None
-        
-        # 按创建时间倒序排序，返回最新的
-        matching_reports.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-        return matching_reports[0].get("report_id")
-        
-    except Exception as e:
-        logger.warning(f"查找 simulation {simulation_id} 的 report 失败: {e}")
-        return None
+def _get_report_id_for_simulation(simulation_id: str) -> str | None:
+    report = ReportManager.get_report_by_simulation(simulation_id)
+    return report.report_id if report else None
 
 
 @simulation_bp.route('/history', methods=['GET'])
@@ -1451,25 +1412,14 @@ def download_simulation_config(simulation_id: str):
 @simulation_bp.route('/script/<script_name>/download', methods=['GET'])
 def download_simulation_script(script_name: str):
     """
-    下载模拟运行脚本文件（通用脚本，位于 backend/scripts/）
-    
-    script_name可选值：
-        - run_twitter_simulation.py
-        - run_reddit_simulation.py
-        - run_parallel_simulation.py
-        - action_logger.py
+    下载 backend/scripts/ 里的脚本。入口是 run_parallel_simulation.py，它需要同一目录下的其他文件
     """
     try:
         # 脚本位于 backend/scripts/ 目录
         scripts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../scripts'))
         
         # 验证脚本名称
-        allowed_scripts = [
-            "run_twitter_simulation.py",
-            "run_reddit_simulation.py", 
-            "run_parallel_simulation.py",
-            "action_logger.py"
-        ]
+        allowed_scripts = sorted(name for name in os.listdir(scripts_dir) if name.endswith('.py'))
         
         if script_name not in allowed_scripts:
             return jsonify({
@@ -1576,395 +1526,199 @@ def generate_profiles():
 
 # ============== 模拟运行控制接口 ==============
 
+def _positive_int(value, message: str):
+    """None 表示没有给。不是正整数就抛出 message。"""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not str(value).isdecimal() or int(value) <= 0:
+        raise ValueError(message)
+    return int(value)
+
+
+@simulation_bp.route('/<simulation_id>/estimate', methods=['GET'])
+def estimate_simulation(simulation_id: str):
+    """
+    推演大约要调用多少次模型（不含准备环境、写报告和出错重试）
+
+    Query参数：
+        platform: parallel（默认）/ twitter / reddit
+        max_rounds: 最多推演多少轮，可省略
+    """
+    try:
+        platform = request.args.get('platform') or 'parallel'
+        if platform not in ('parallel', *_PROFILE_FILES):
+            return _refuse(t('api.invalidPlatform', platform=platform))
+        max_rounds = _positive_int(request.args.get('max_rounds') or None, t('api.maxRoundsPositive'))
+        config = SimulationManager().get_simulation_config(simulation_id)
+        if not config or not config.get("agent_configs"):
+            return _refuse("推演环境还没准备好，暂时估算不了。")
+        estimate = activity_schedule.estimate_calls(config, 2 if platform == 'parallel' else 1, max_rounds)
+        return jsonify({"success": True, "data": {
+            **estimate, "agents": len(config["agent_configs"]), "platform": platform}})
+    except ValueError as e:
+        return _refuse(str(e))
+
+
 @simulation_bp.route('/start', methods=['POST'])
 def start_simulation():
     """
-    开始运行模拟
+    开始推演，或者重新推演
 
     请求（JSON）：
         {
-            "simulation_id": "sim_xxxx",          // 必填，模拟ID
-            "platform": "parallel",                // 可选: twitter / reddit / parallel (默认)
-            "max_rounds": 100,                     // 可选: 最大模拟轮数，用于截断过长的模拟
-            "enable_graph_memory_update": false,   // 可选: 是否将Agent活动动态更新到Zep图谱记忆
-            "force": false                         // 可选: 强制重新开始（会停止运行中的模拟并清理日志）
+            "simulation_id": "sim_xxxx",          // 必填
+            "platform": "parallel",                // 可选：parallel（默认，两个平台都跑）/ twitter / reddit
+            "max_rounds": 24,                      // 可选：最多推演多少轮
+            "max_requests": 500,                   // 可选：最多调用多少次模型，到了就正常结束
+            "enable_graph_memory_update": true,    // 可选：把角色的行为写进图谱
+            "auto_report": true,                   // 可选：正常跑完后自动开始写报告
+            "force": true                          // 可选：已经推演过，重新来一次
         }
 
-    关于 force 参数：
-        - 启用后，如果模拟正在运行或已完成，会先停止并清理运行日志
-        - 清理的内容包括：run_state.json, actions.jsonl, simulation.log 等
-        - 不会清理配置文件（simulation_config.json）和 profile 文件
-        - 适用于需要重新运行模拟的场景
+    重新推演沿用原来的人设和参数。上一次的记录移到存档目录，旧报告标为过期，
+    上一次写进图谱的行为会先删掉。正在进行的推演要先停止。
 
-    关于 enable_graph_memory_update：
-        - 启用后，模拟中所有Agent的活动（发帖、评论、点赞等）都会实时更新到Zep图谱
-        - 这可以让图谱"记住"模拟过程，用于后续分析或AI对话
-        - 需要模拟关联的项目有有效的 graph_id
-        - 采用批量更新机制，减少API调用次数
-
-    返回：
-        {
-            "success": true,
-            "data": {
-                "simulation_id": "sim_xxxx",
-                "runner_status": "running",
-                "process_pid": 12345,
-                "twitter_running": true,
-                "reddit_running": true,
-                "started_at": "2025-12-01T10:00:00",
-                "graph_memory_update_enabled": true,  // 是否启用了图谱记忆更新
-                "force_restarted": true               // 是否是强制重新开始
-            }
-        }
+    返回推演状态，另外带 archived（上一次的记录有没有存档）和 stale_reports（标为过期的报告数）。
     """
     try:
         data = request.get_json() or {}
-
         simulation_id = data.get('simulation_id')
         if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-
+            return _refuse(t('api.requireSimulationId'))
         platform = data.get('platform', 'parallel')
-        max_rounds = data.get('max_rounds')  # 可选：最大模拟轮数
-        enable_graph_memory_update = data.get('enable_graph_memory_update', False)  # 可选：是否启用图谱记忆更新
-        force = data.get('force', False)  # 可选：强制重新开始
-        if not isinstance(enable_graph_memory_update, bool):
-            return jsonify({
-                "success": False,
-                "error": "enable_graph_memory_update must be a JSON boolean",
-            }), 400
-        if not isinstance(force, bool):
-            return jsonify({
-                "success": False,
-                "error": "force must be a JSON boolean",
-            }), 400
+        if platform not in ('parallel', *_PROFILE_FILES):
+            return _refuse(t('api.invalidPlatform', platform=platform))
+        for name in ('enable_graph_memory_update', 'auto_report', 'force'):
+            if not isinstance(data.get(name, False), bool):
+                return _refuse(f"{name} must be a JSON boolean")
+        use_graph = data.get('enable_graph_memory_update', False)
+        max_rounds = _positive_int(data.get('max_rounds'), t('api.maxRoundsPositive'))
+        max_requests = _positive_int(data.get('max_requests'), "模型调用次数上限必须是正整数。")
 
-        # 验证 max_rounds 参数
-        if max_rounds is not None:
-            try:
-                max_rounds = int(max_rounds)
-                if max_rounds <= 0:
-                    return jsonify({
-                        "success": False,
-                        "error": t('api.maxRoundsPositive')
-                    }), 400
-            except (ValueError, TypeError):
-                return jsonify({
-                    "success": False,
-                    "error": t('api.maxRoundsInvalid')
-                }), 400
-
-        if platform not in ['twitter', 'reddit', 'parallel']:
-            return jsonify({
-                "success": False,
-                "error": t('api.invalidPlatform', platform=platform)
-            }), 400
-
-        # 检查模拟是否已准备好
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
-
         if not state:
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
+            return _refuse(t('api.simulationNotFound', id=simulation_id), 404)
+        prepared, _ = _check_simulation_prepared(simulation_id, platform)
+        if not prepared:
+            return _refuse(t('api.simNotReady', status=state.status.value))
 
-        force_restarted = False
-        
-        # 智能处理状态：如果准备工作已完成，允许重新启动
-        if state.status != SimulationStatus.READY:
-            # 检查准备工作是否已完成
-            is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
+        # 图谱编号以项目为准：旧推演里记着的可能是已经删掉的图谱
+        project = ProjectManager.get_project(state.project_id)
+        graph_id = project.graph_id if project else None
+        if use_graph and not graph_id:
+            return _refuse(t('api.graphIdRequiredForMemory'))
 
-            if is_prepared:
-                run_state = SimulationRunner.get_run_state(simulation_id)
-                updater = ZepGraphMemoryManager.get_updater(simulation_id)
-                live_completed_env = bool(
-                    run_state
-                    and run_state.runner_status == RunnerStatus.COMPLETED
-                    and SimulationRunner.check_env_alive(simulation_id)
-                )
-                needs_finalization = bool(
-                    live_completed_env
-                    or (
-                        run_state
-                        and run_state.runner_status in {
-                            RunnerStatus.RUNNING,
-                            RunnerStatus.PAUSED,
-                            RunnerStatus.STOPPING,
-                            RunnerStatus.FAILED,
-                        }
-                        and (
-                            run_state.runner_status in {
-                                RunnerStatus.RUNNING,
-                                RunnerStatus.PAUSED,
-                                RunnerStatus.STOPPING,
-                            }
-                            or updater is not None
-                        )
-                    )
-                )
-                if needs_finalization:
-                    if not force:
-                        return jsonify({
-                            "success": False,
-                            "error": t('api.simRunningForceHint')
-                        }), 400
-                    logger.info(f"强制模式：先完成旧模拟终止 {simulation_id}")
-                    try:
-                        stopped = SimulationRunner.stop_simulation(simulation_id)
-                    except SimulationStopPending as error:
-                        return jsonify({
-                            "success": False,
-                            "pending": True,
-                            "error": str(error),
-                        }), 409
-                    except Exception as error:
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "Cannot restart until the previous simulation "
-                                f"finalizes safely: {error}"
-                            ),
-                        }), 409
-                    if stopped.runner_status != RunnerStatus.STOPPED:
-                        return jsonify({
-                            "success": False,
-                            "error": "Previous simulation did not reach STOPPED",
-                        }), 409
+        # 删除图谱、写报告也要拿这把锁。从检查到占用图谱都在锁内，中间不会有别人插进来
+        with graph_lifecycle_lock(graph_id) if graph_id else nullcontext():
+            if use_graph:
+                state = manager.get_simulation(simulation_id)
+                project = ProjectManager.get_project(state.project_id) if state else None
+                if project is None or project.graph_id != graph_id:
+                    return _refuse("项目的图谱刚刚变了，请刷新后再试。", 409)
+                if state.graph_id and state.graph_id != graph_id:
+                    return _refuse("图谱在准备环境之后重建过，请重新准备环境再推演。", 409)
+                readers = get_graph_readers(graph_id)
+                if readers:
+                    return _refuse("正在写报告，等报告写完再推演。", 409, active_reports=readers)
 
-                # 如果是强制模式，清理运行日志
-                if force:
-                    logger.info(f"强制模式：清理模拟日志 {simulation_id}")
-                    cleanup_result = SimulationRunner.cleanup_simulation_logs(simulation_id)
-                    if not cleanup_result.get("success"):
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "Failed to clean previous simulation logs: "
-                                f"{cleanup_result.get('errors')}"
-                            ),
-                        }), 500
-                    force_restarted = True
+            previous = SimulationRunner.get_run_state(simulation_id)
+            if previous and previous.runner_status in ACTIVE_STATUSES:
+                return _refuse("推演正在进行，请先停止或等它结束。", 409)
+            # 失败的没有留下可用的记录，可以直接重来
+            if (previous and previous.runner_status in (RunnerStatus.COMPLETED, RunnerStatus.STOPPED)
+                    and not data.get('force')):
+                return _refuse("这场推演已经跑过。重新推演会把现有记录移到存档，请选择「重新推演」。",
+                               already_run=True)
+            if active_report_task(simulation_id):
+                return _refuse("正在写报告，等报告写完再推演。", 409)
 
-                # 进程不存在或已结束，重置状态为 ready
-                logger.info(f"模拟 {simulation_id} 准备工作已完成，重置状态为 ready（原状态: {state.status.value}）")
-                state.status = SimulationStatus.READY
-                manager._save_simulation_state(state)
-            else:
-                # 准备工作未完成
-                return jsonify({
-                    "success": False,
-                    "error": t('api.simNotReady', status=state.status.value)
-                }), 400
-        elif force:
-            # 推演失败后重新准备过环境时，状态已回到 ready，但上一次的动作日志还在。
-            # 日志是追加写入的，不清理会把旧动作算进新推演。仍在运行的不动，
-            # 由下面的 start_simulation 拒绝。
-            run_state = SimulationRunner.get_run_state(simulation_id)
-            old_process = SimulationRunner._processes.get(simulation_id)
-            if (
-                run_state
-                and run_state.runner_status in {RunnerStatus.FAILED, RunnerStatus.STOPPED}
-                and ZepGraphMemoryManager.get_updater(simulation_id) is None
-                and (old_process is None or old_process.poll() is not None)
-            ):
-                cleanup_result = SimulationRunner.cleanup_simulation_logs(simulation_id)
-                if not cleanup_result.get("success"):
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "Failed to clean previous simulation logs: "
-                            f"{cleanup_result.get('errors')}"
-                        ),
-                    }), 500
-                force_restarted = True
-        
-        # 获取图谱ID（用于图谱记忆更新）
-        graph_id = None
-        if enable_graph_memory_update:
-            # The project is authoritative. A graph ID copied into an older
-            # simulation can outlive a project reset/rebuild and must not be
-            # used to resurrect writes to a deleted graph.
-            project = ProjectManager.get_project(state.project_id)
-            graph_id = project.graph_id if project else None
-            if not graph_id:
-                return jsonify({
-                    "success": False,
-                    "error": t('api.graphIdRequiredForMemory')
-                }), 400
-
-        graph_guard = (
-            graph_lifecycle_lock(graph_id)
-            if enable_graph_memory_update
-            else nullcontext()
-        )
-        with graph_guard:
-            if enable_graph_memory_update:
-                # Re-read both references under the same per-graph lock used
-                # by reset/delete. Keep the lock through updater creation in
-                # start_simulation so check -> claim is atomic.
-                refreshed_state = manager.get_simulation(simulation_id)
-                refreshed_project = (
-                    ProjectManager.get_project(refreshed_state.project_id)
-                    if refreshed_state
-                    else None
-                )
-                current_graph_id = (
-                    refreshed_project.graph_id if refreshed_project else None
-                )
-                if current_graph_id != graph_id:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The project graph changed while the simulation "
-                            "was starting; retry after refreshing the project"
-                        ),
-                    }), 409
-                if (
-                    refreshed_state.graph_id
-                    and refreshed_state.graph_id != current_graph_id
-                ):
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The simulation references an older graph; "
-                            "prepare it again before enabling graph memory"
-                        ),
-                    }), 409
-                active_reports = get_graph_readers(graph_id)
-                if active_reports:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "A report is currently reading this graph; wait "
-                            "for report generation to finish before enabling "
-                            "graph memory updates"
-                        ),
-                        "active_reports": active_reports,
-                    }), 409
-                state = refreshed_state
-                logger.info(
-                    "启用图谱记忆更新: simulation_id=%s, graph_id=%s",
-                    simulation_id,
-                    graph_id,
-                )
-
-            # 启动模拟。启用图谱写入时仍持有 graph_guard，直到 updater
-            # claim 与进程资源全部发布完成。
+            if previous:
+                # 采访环境可能还开着，关掉它才能移动文件
+                SimulationRunner.stop_simulation(simulation_id)
+            archive = SimulationRunner.archive_run(simulation_id)
+            stale_reports = ReportManager.mark_stale(simulation_id) if archive else 0
             run_state = SimulationRunner.start_simulation(
                 simulation_id=simulation_id,
                 platform=platform,
                 max_rounds=max_rounds,
-                enable_graph_memory_update=enable_graph_memory_update,
-                graph_id=graph_id
+                enable_graph_memory_update=use_graph,
+                graph_id=graph_id if use_graph else None,
+                max_requests=max_requests,
+                auto_report=data.get('auto_report', False),
+                graph_options={"clean_up": True, "replaces": GraphWrites.load(archive)} if archive else None,
             )
-        
-        response_data = run_state.to_dict()
-        if max_rounds:
-            response_data['max_rounds_applied'] = max_rounds
-        response_data['graph_memory_update_enabled'] = enable_graph_memory_update
-        response_data['force_restarted'] = force_restarted
-        if enable_graph_memory_update:
-            response_data['graph_id'] = graph_id
-        
-        return jsonify({
-            "success": True,
-            "data": response_data
-        })
-        
+
+        return jsonify({"success": True, "data": {
+            **run_state.to_dict(),
+            "graph_memory_update_enabled": use_graph,
+            "force_restarted": bool(archive),
+            "archived": bool(archive),
+            "stale_reports": stale_reports,
+        }})
+
     except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 400
-        
+        return _refuse(str(e))
     except Exception as e:
         logger.error(f"启动模拟失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        return _refuse(str(e), 500, traceback=traceback.format_exc())
 
 
 @simulation_bp.route('/stop', methods=['POST'])
 def stop_simulation():
     """
-    停止模拟
-    
+    停止推演。已经结束的推演只关掉它的采访环境，结果不变
+
     请求（JSON）：
         {
             "simulation_id": "sim_xxxx"  // 必填，模拟ID
         }
-    
-    返回：
-        {
-            "success": true,
-            "data": {
-                "simulation_id": "sim_xxxx",
-                "runner_status": "stopped",
-                "completed_at": "2025-12-01T12:00:00"
-            }
-        }
+
+    图谱还在收尾时返回 202 和 pending: true，照常查状态即可。
+    再调用一次表示不等图谱了，没写进去的行为以后可以补写。
     """
     try:
-        data = request.get_json() or {}
-        
-        simulation_id = data.get('simulation_id')
+        simulation_id = (request.get_json() or {}).get('simulation_id')
         if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-        
+            return _refuse(t('api.requireSimulationId'))
         run_state = SimulationRunner.stop_simulation(simulation_id)
-        
-        # 更新模拟状态
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        if state:
-            state.status = SimulationStatus.STOPPED
-            state.error = None
-            manager._save_simulation_state(state)
-        
-        return jsonify({
-            "success": True,
-            "data": run_state.to_dict()
-        })
+        return jsonify({"success": True, "data": run_state.to_dict()})
 
     except SimulationStopPending as e:
-        return jsonify({
-            "success": False,
-            "pending": True,
-            "error": str(e),
-        }), 202
-
+        return _refuse(str(e), 202, pending=True)
     except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 400
-        
+        return _refuse(str(e))
     except Exception as e:
         logger.error(f"停止模拟失败: {str(e)}")
-        simulation_id = (request.get_json(silent=True) or {}).get('simulation_id')
-        if simulation_id:
-            manager = SimulationManager()
-            state = manager.get_simulation(simulation_id)
-            if state:
-                state.status = SimulationStatus.FAILED
-                state.error = str(e)
-                manager._save_simulation_state(state)
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        return _refuse(str(e), 500, traceback=traceback.format_exc())
+
+
+@simulation_bp.route('/<simulation_id>/graph/retry', methods=['POST'])
+def retry_simulation_graph(simulation_id: str):
+    """
+    补写没能进图谱的行为（graph_missing_count 大于 0 时可用）
+
+    立即返回。补写期间 runner_status 是 stopping，写完回到原来的状态。
+    """
+    try:
+        state = SimulationManager().get_simulation(simulation_id)
+        if not state:
+            return _refuse(t('api.simulationNotFound', id=simulation_id), 404)
+        project = ProjectManager.get_project(state.project_id)
+        if project is None or not project.graph_id:
+            return _refuse(t('api.graphIdRequiredForMemory'))
+        with graph_lifecycle_lock(project.graph_id):
+            readers = get_graph_readers(project.graph_id)
+            if readers:
+                return _refuse("正在写报告，等报告写完再补写图谱。", 409, active_reports=readers)
+            run_state = SimulationRunner.retry_graph(simulation_id, project.graph_id)
+        return jsonify({"success": True, "data": run_state.to_dict()})
+
+    except ValueError as e:
+        return _refuse(str(e))
+    except Exception as e:
+        logger.error(f"补写图谱失败: {str(e)}")
+        return _refuse(str(e), 500, traceback=traceback.format_exc())
 
 
 # ============== 实时状态监控接口 ==============
@@ -2896,6 +2650,8 @@ def get_env_status():
                 "env_alive": env_alive,
                 "twitter_available": env_status.get("twitter_available", False),
                 "reddit_available": env_status.get("reddit_available", False),
+                # 多少分钟没有采访就自动关闭，0 表示不会自动关
+                "idle_minutes": env_status.get("idle_minutes"),
                 "message": message
             }
         })
@@ -2951,13 +2707,6 @@ def close_simulation_env():
             simulation_id=simulation_id,
             timeout=timeout
         )
-        
-        # 更新模拟状态
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        if state:
-            state.status = SimulationStatus.COMPLETED
-            manager._save_simulation_state(state)
         
         return jsonify({
             "success": result.get("success", False),
