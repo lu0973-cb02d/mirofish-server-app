@@ -3,6 +3,7 @@ OASIS模拟运行器
 在后台运行模拟并记录每个Agent的动作，支持实时状态监控
 """
 
+import copy
 import os
 import sys
 import json
@@ -195,6 +196,7 @@ class SimulationRunState:
         self.updated_at = datetime.now().isoformat()
     
     def to_dict(self) -> Dict[str, Any]:
+        requests = list(self.requests.values())  # 监视线程随时可能加进另一个平台
         return {
             "simulation_id": self.simulation_id,
             "runner_status": self.runner_status.value,
@@ -223,8 +225,8 @@ class SimulationRunState:
             "error_detail": self.error_detail,
             "notice": "\n".join(self.notices.values()),
             "graph_missing_count": self.graph_missing_count,
-            "llm_requests": sum(count for count, _ in self.requests.values()),
-            "llm_failures": sum(count for _, count in self.requests.values()),
+            "llm_requests": sum(count for count, _ in requests),
+            "llm_failures": sum(count for _, count in requests),
             "auto_report": self.auto_report,
             "max_requests": self.max_requests,
             "process_pid": self.process_pid,
@@ -241,7 +243,7 @@ class SimulationRunState:
     _PRIVATE = ("outcomes", "notices", "requests", "status_after_graph")
 
     def to_stored_dict(self) -> Dict[str, Any]:
-        return {**self.to_detail_dict(), **{name: getattr(self, name) for name in self._PRIVATE}}
+        return {**self.to_detail_dict(), **{name: copy.copy(getattr(self, name)) for name in self._PRIVATE}}
 
     @classmethod
     def from_stored_dict(cls, simulation_id: str, data: Dict[str, Any]) -> "SimulationRunState":
@@ -517,7 +519,8 @@ class SimulationRunner:
             ZepGraphMemoryManager.stop_updater(simulation_id)
         cls._release(simulation_id)
         state.twitter_running = state.reddit_running = False
-        state.error = f"推演没能启动：{error}"
+        state.error = f"推演没能启动：{failure_text.explain(error)}"
+        state.error_detail = str(error)
         state.completed_at = datetime.now().isoformat()
         cls._publish(state, RunnerStatus.FAILED)
 
@@ -714,7 +717,7 @@ class SimulationRunner:
     def _explain_crash(cls, simulation_id: str, exit_code: Optional[int],
                        problem: Optional[Exception]) -> Dict[str, str]:
         if problem is not None:
-            return {"reason": f"跟踪推演时出错，已经停下：{problem}", "detail": repr(problem)}
+            return {"reason": f"跟踪推演时出错，已经停下：{failure_text.explain(problem)}", "detail": repr(problem)}
         try:
             with open(os.path.join(cls._directory(simulation_id), "simulation.log"),
                       encoding='utf-8', errors='replace') as f:
@@ -799,14 +802,14 @@ class SimulationRunner:
             # /F = 强制终止, /T = 终止进程树（包括子进程）
             logger.info(f"终止进程树 (Windows): simulation={simulation_id}, pid={process.pid}")
             try:
-                # 先尝试优雅终止
-                subprocess.run(
+                # 先尝试优雅终止。没有窗口的进程通常会当场拒绝，那就不用等
+                asked = subprocess.run(
                     ['taskkill', '/PID', str(process.pid), '/T'],
                     capture_output=True,
                     timeout=5
                 )
                 try:
-                    process.wait(timeout=timeout)
+                    process.wait(timeout=timeout if asked.returncode == 0 else 0)
                 except subprocess.TimeoutExpired:
                     # 强制终止
                     logger.warning(f"进程未响应，强制终止: {simulation_id}")
@@ -917,7 +920,8 @@ class SimulationRunner:
         
         actions = []
         
-        with open(file_path, 'r', encoding='utf-8') as f:
+        # errors="replace"：进程被杀时最后一行可能断在一个汉字中间
+        with open(file_path, 'r', encoding='utf-8', errors='replace') as f:
             for line in f:
                 line = line.strip()
                 if not line:

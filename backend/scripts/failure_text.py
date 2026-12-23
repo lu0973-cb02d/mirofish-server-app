@@ -32,6 +32,7 @@ MEMORY = Failure("memory", "内存不够，推演进程被系统结束了。请�
 DISK = Failure("disk", "磁盘空间不够了。清理空间后再试。")
 INSTALL = Failure("install", "推演组件不完整。请重新安装或更新服务端。")
 UNKNOWN = Failure("unknown", "推演进程意外退出。")
+UNUSABLE = Failure("unusable", "模型返回的内容无法使用。请检查接口地址和模型名称，或换一个模型。")
 
 _BY_STATUS = {401: AUTH, 402: QUOTA, 403: AUTH, 404: MODEL, 408: TIMEOUT, 429: BUSY}
 
@@ -105,6 +106,13 @@ def classify(error: object) -> Failure:
         if pattern.search(text):
             return failure
     return REJECTED if status is not None else UNKNOWN
+
+
+def classify_call(error: object) -> Failure:
+    """For a single model call. An error without a known cause is then not the process dying: camel could
+    not use the answer, for example a tool that does not exist or a web page instead of JSON."""
+    failure = classify(error)
+    return UNUSABLE if failure is UNKNOWN else failure
 
 
 def explain(error: object) -> str:

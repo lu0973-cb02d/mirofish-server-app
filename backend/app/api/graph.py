@@ -179,6 +179,8 @@ def generate_ontology():
         ontology={"entity_types": ontology.get("entity_types", []), "edge_types": ontology.get("edge_types", [])},
         analysis_summary=ontology.get("analysis_summary", ""),
         status=ProjectStatus.ONTOLOGY_GENERATED)
+    if project is None:
+        raise Refused("这个项目在分析材料时被删除了。", 404)
     logger.info(f"本体生成完成: {project.project_id}, {len(project.ontology['entity_types'])} 个实体类型, "
                 f"{len(project.ontology['edge_types'])} 个关系类型")
     return _reply({

@@ -14,6 +14,9 @@ from enum import Enum
 from dataclasses import dataclass, field
 from ..config import Config
 from ..utils.atomic_io import write_json_atomic
+from ..utils.logger import get_logger
+
+logger = get_logger('mirofish.project')
 
 
 class ProjectStatus(str, Enum):
@@ -238,7 +241,12 @@ class ProjectManager:
         
         projects = []
         for project_id in os.listdir(cls.PROJECTS_DIR):
-            project = cls.get_project(project_id)
+            try:
+                project = cls.get_project(project_id)
+            except (OSError, ValueError, KeyError):
+                # 一个写坏的项目不能让其他项目都看不到，文件留着供人工查看
+                logger.warning("跳过读不出的项目: %s", project_id)
+                continue
             if project:
                 projects.append(project)
         

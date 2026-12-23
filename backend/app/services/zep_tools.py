@@ -1394,6 +1394,9 @@ class ZepToolsService:
             # 双平台模式返回格式: {"twitter_0": {...}, "reddit_0": {...}, "twitter_1": {...}, ...}
             api_data = api_result.get("result", {})
             results_dict = api_data.get("results", {}) if isinstance(api_data, dict) else {}
+            # 只跑了一个平台的推演，不能让报告以为角色在另一个平台上没有回答
+            run = SimulationRunner.get_run_state(simulation_id)
+            platforms = run.platforms if run else ("twitter", "reddit")
             
             for i, agent_idx in enumerate(selected_indices):
                 agent = selected_agents[i]
@@ -1401,25 +1404,19 @@ class ZepToolsService:
                 agent_role = agent.get("profession", "未知")
                 agent_bio = agent.get("bio", "")
                 
-                # 获取该Agent在两个平台的采访结果
-                twitter_result = results_dict.get(f"twitter_{agent_idx}", {})
-                reddit_result = results_dict.get(f"reddit_{agent_idx}", {})
-                
-                twitter_response = twitter_result.get("response", "")
-                reddit_response = reddit_result.get("response", "")
-
-                # 清理可能的工具调用 JSON 包裹
-                twitter_response = self._clean_tool_call_response(twitter_response)
-                reddit_response = self._clean_tool_call_response(reddit_response)
-
-                # 始终输出双平台标记
-                twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
-                reddit_text = reddit_response if reddit_response else "（该平台未获得回复）"
-                response_text = f"【Twitter平台回答】\n{twitter_text}\n\n【Reddit平台回答】\n{reddit_text}"
+                # 获取该Agent在各平台的采访结果，清理可能的工具调用 JSON 包裹
+                answers = {
+                    platform: self._clean_tool_call_response(
+                        results_dict.get(f"{platform}_{agent_idx}", {}).get("response") or "")
+                    for platform in platforms
+                }
+                response_text = "\n\n".join(
+                    f"【{platform.title()}平台回答】\n{answer or '（该平台未获得回复）'}"
+                    for platform, answer in answers.items())
 
                 # 提取关键引言（从两个平台的回答中）
                 import re
-                combined_responses = f"{twitter_response} {reddit_response}"
+                combined_responses = " ".join(answers.values())
 
                 # 清理响应文本：去掉标记、编号、Markdown 等干扰
                 clean_text = re.sub(r'#{1,6}\s+', '', combined_responses)

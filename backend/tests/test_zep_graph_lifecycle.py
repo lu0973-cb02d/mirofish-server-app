@@ -466,3 +466,20 @@ def test_a_name_needs_between_1_and_60_characters(world, name):
 def test_zep_wait_is_long_enough_for_real_batches():
     from app.utils import zep
     assert zep.ZEP_INGESTION_WAIT_TIMEOUT_SECONDS >= 1800
+
+
+@pytest.mark.parametrize("status, graph_id, ontology, reason", [
+    (ProjectStatus.GRAPH_BUILDING, "graph-1", {"entity_types": [], "edge_types": []}, "重试"),
+    (ProjectStatus.CREATED, None, None, "重新新建"),
+])
+def test_work_cut_off_by_a_restart_is_shown_as_failed(world, status, graph_id, ontology, reason):
+    project_id = world.project(status, graph_id=graph_id, ontology=ontology, graph_build_task_id="task-lost")
+    finished = world.project()
+    damaged = world.root / "projects" / "proj_damaged"
+    damaged.mkdir()
+    (damaged / "project.json").write_text('{"project_id": "proj_', encoding="utf-8")
+    create_app()
+    saved = world.saved(project_id)
+    assert saved.status == ProjectStatus.FAILED and reason in saved.error
+    assert world.saved(finished).status == ProjectStatus.GRAPH_COMPLETED
+    assert {project.project_id for project in ProjectManager.list_projects()} == {project_id, finished}

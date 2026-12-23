@@ -144,3 +144,15 @@ def test_a_run_for_one_platform_means_that_platform(world, monkeypatch):
     assert status == 200 and data["platform"] == started["platform"] == "twitter"
     assert world.post("start", simulation_id=simulation, platform="reddit")[1] == 400
     assert world.post("start", simulation_id=simulation, platform="weibo")[1] == 400
+
+
+@pytest.mark.parametrize("content", ["", '{"simulation_id": "sim_'])
+def test_a_damaged_state_file_does_not_stop_the_engine_from_starting(world, content):
+    project = world.project()
+    good = world.simulation(project, status=SimulationStatus.PREPARING)
+    damaged = world.root / "sim_damaged"
+    damaged.mkdir()
+    (damaged / "state.json").write_text(content, encoding="utf-8")  # older versions wrote it in place
+    create_app()
+    assert [item.simulation_id for item in SimulationManager().list_simulations()] == [good]
+    assert SimulationManager().get_simulation(good).status == SimulationStatus.FAILED

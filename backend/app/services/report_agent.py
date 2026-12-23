@@ -985,13 +985,8 @@ class ReportAgent:
             if tool_name == "insight_forge":
                 query = parameters.get("query", "")
                 ctx = parameters.get("report_context", "") or report_context
-                result = self.zep_tools.insight_forge(
-                    graph_id=self.graph_id,
-                    query=query,
-                    simulation_requirement=self.simulation_requirement,
-                    report_context=ctx
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.insight_forge, query=query,
+                                    simulation_requirement=self.simulation_requirement, report_context=ctx)
             
             elif tool_name == "panorama_search":
                 # 广度搜索 - 获取全貌
@@ -999,12 +994,7 @@ class ReportAgent:
                 include_expired = parameters.get("include_expired", True)
                 if isinstance(include_expired, str):
                     include_expired = include_expired.lower() in ['true', '1', 'yes']
-                result = self.zep_tools.panorama_search(
-                    graph_id=self.graph_id,
-                    query=query,
-                    include_expired=include_expired
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.panorama_search, query=query, include_expired=include_expired)
             
             elif tool_name == "quick_search":
                 # 简单搜索 - 快速检索
@@ -1012,12 +1002,7 @@ class ReportAgent:
                 limit = parameters.get("limit", 10)
                 if isinstance(limit, str):
                     limit = int(limit)
-                result = self.zep_tools.quick_search(
-                    graph_id=self.graph_id,
-                    query=query,
-                    limit=limit
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.quick_search, query=query, limit=limit)
             
             elif tool_name == "interview_agents":
                 # 深度采访 - 调用真实的OASIS采访API获取模拟Agent的回答（双平台）
@@ -1073,7 +1058,20 @@ class ReportAgent:
                 
         except Exception as e:
             logger.error(t('report.toolExecFailed', toolName=tool_name, error=str(e)))
-            return f"工具执行失败: {str(e)}"
+            return f"工具执行失败: {explain_failure(e)}"
+
+    # 写这一节时图谱有没有回答过，以及第一次查询失败的原因
+    _graph_answered = False
+    _graph_error: Optional[Exception] = None
+
+    def _search(self, search: Callable, **options) -> str:
+        try:
+            found = search(graph_id=self.graph_id, **options)
+        except Exception as error:
+            self._graph_error = self._graph_error or error
+            raise
+        self._graph_answered = True
+        return found.to_text()
     
     # 合法的工具名称集合，用于裸 JSON 兜底解析时校验
     VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
@@ -1093,9 +1091,12 @@ class ReportAgent:
         for match in re.finditer(xml_pattern, response, re.DOTALL):
             try:
                 call_data = json.loads(match.group(1))
-                tool_calls.append(call_data)
             except json.JSONDecodeError:
-                pass
+                continue
+            name = call_data.get("name") or call_data.get("tool")
+            if name:  # 后面直接按 name 和 parameters 取用
+                parameters = call_data.get("parameters") or call_data.get("params")
+                tool_calls.append({"name": name, "parameters": parameters if isinstance(parameters, dict) else {}})
 
         if tool_calls:
             return tool_calls
@@ -1135,6 +1136,8 @@ class ReportAgent:
                 data["name"] = data.pop("tool")
             if "params" in data and "parameters" not in data:
                 data["parameters"] = data.pop("params")
+            if not isinstance(data.get("parameters"), dict):
+                data["parameters"] = {}
             return True
         return False
     
@@ -1234,15 +1237,15 @@ class ReportAgent:
             
             # 解析大纲
             sections = []
-            for section_data in response.get("sections", []):
-                sections.append(ReportSection(
-                    title=section_data.get("title", ""),
-                    content=""
-                ))
+            for section_data in response.get("sections") or []:
+                if section_data.get("title"):
+                    sections.append(ReportSection(title=str(section_data["title"]), content=""))
+            if not sections:  # 没有章节的大纲会写出一份只有标题的“已完成”报告
+                raise ValueError("大纲里没有章节")
             
             outline = ReportOutline(
-                title=response.get("title", "模拟分析报告"),
-                summary=response.get("summary", ""),
+                title=response.get("title") or "模拟分析报告",
+                summary=response.get("summary") or "",
                 sections=sections
             )
             
@@ -1714,6 +1717,7 @@ class ReportAgent:
                     section_content = written[i]
                 else:
                     # 生成主章节内容
+                    self._graph_answered, self._graph_error = False, None
                     section_content = self._generate_section_react(
                         section=section,
                         outline=outline,
@@ -1726,6 +1730,8 @@ class ReportAgent:
                             ) if progress_callback else None,
                         section_index=section_num
                     )
+                    if self._graph_error and not self._graph_answered:
+                        raise self._graph_error  # 图谱一次都没查到，这一节只能是编的。修好后重试会接着写
                 
                 section.content = section_content
                 generated_sections.append(f"## {section.title}\n\n{section_content}")
@@ -2295,8 +2301,11 @@ class ReportManager:
         if not os.path.exists(path):
             return None
         
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except ValueError:  # 旧版本写到一半被打断留下的
+            return None
     
     @classmethod
     def get_generated_sections(cls, report_id: str) -> List[Dict[str, Any]]:
@@ -2527,8 +2536,13 @@ class ReportManager:
             else:
                 return None
         
-        with open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except ValueError as error:
+            # 旧版本写到一半被打断留下的。当作没有这份报告，否则列报告和引擎启动都会跟着失败
+            logger.warning(f"报告信息读不出来: {report_id}, error={error}")
+            return None
         
         # 重建Report对象
         outline = None

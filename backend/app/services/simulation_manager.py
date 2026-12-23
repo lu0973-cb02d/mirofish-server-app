@@ -351,7 +351,12 @@ class SimulationManager:
                 if sim_id.startswith('.') or not os.path.isdir(sim_path):
                     continue
                 
-                state = self._load_simulation_state(sim_id)
+                try:
+                    state = self._load_simulation_state(sim_id)
+                except (OSError, ValueError) as error:
+                    # 旧版本写到一半的状态文件不能让引擎启动不了
+                    logger.warning(f"跳过读不出的推演: {sim_id}, {type(error).__name__}")
+                    continue
                 if state:
                     if project_id is None or state.project_id == project_id:
                         simulations.append(state)
