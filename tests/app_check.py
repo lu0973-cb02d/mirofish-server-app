@@ -529,7 +529,10 @@ if __name__ == "__main__":
             log = shell("logcat -d", fails=True).splitlines()
             print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
                              and "Handling local request" not in l][-200:]), flush=True)
-            shot("失败时")
+            try:
+                shot("失败时")
+            except AssertionError as error:
+                print(error, flush=True)
             if project != "教务改革" or not taken_along(log):
                 raise
             print("\n谷歌服务重启时系统连带结束了 App，从头再来一次", flush=True)
