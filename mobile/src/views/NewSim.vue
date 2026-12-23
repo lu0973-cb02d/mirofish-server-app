@@ -16,16 +16,17 @@ const files = ref([])
 const pasting = ref(false)
 const pasted = ref(draft?.pasted || '')
 const restored = ref(!draft ? '' : draft.sent ? '这是上次提交的内容，当时没等到服务器回应。先到首页看看有没有新项目，有就不用再提交了。'
-  : '接着上次没写完的内容。' + (draft.files ? `当时选好的 ${draft.files} 个文件要重新选。` : ''))
+  : '接着上次没写完的内容。' + (draft.files ? `当时选好的 ${draft.files} 个文件要重新选。` : '') + (draft.long ? '粘贴的材料太长，没有存下来，要重新粘贴。' : ''))
 function keep(sent) {
-  const empty = !name.value && !question.value && !pasted.value && !files.value.length
-  if (empty || pasted.value.length > 1e6) removeCache('draft')
-  else writeCache('draft', { name: name.value, question: question.value, pasted: pasted.value, files: files.value.length, sent })
+  const long = pasted.value.length > 1e6
+  if (!name.value && !question.value && !pasted.value && !files.value.length) removeCache('draft')
+  else writeCache('draft', { name: name.value, question: question.value, pasted: long ? '' : pasted.value, long, files: files.value.length, sent })
 }
 watch([name, question, pasted, () => files.value.length], () => keep(false))
 function clear() {
   name.value = question.value = pasted.value = restored.value = ''
   files.value = []
+  removeCache('draft')
 }
 const phase = ref('')          // '' | analyzing | building
 const error = ref('')
