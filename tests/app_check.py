@@ -1,4 +1,4 @@
-"""在模拟器上把手机 App 从登录用到报告：后台通知、点通知打开、复制分享保存、键盘、重新打开。
+"""在模拟器上把手机 App 从登录用到报告：写到一半被结束、后台通知、点通知打开、复制分享保存、键盘、重新打开。
 
 由 .github/workflows/mobile-app.yml 运行，服务端是 app_stack.py。模型服务是假的，不花钱。
 用法：python tests/app_check.py <调试包> <证书> <截图目录>。只在一次性的模拟器上运行，它会改系统的证书和设置。
@@ -23,6 +23,7 @@ from app_stack import PASSWORD, PORT
 APP = "io.mirofish.studio"
 APK, CERTIFICATE, SHOTS = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 NAME = "教务改革"
+QUESTION = "推演这项教务改革在学生群体中的舆论走向。"
 MATERIAL = "某高校计划调整选课与考核制度。学生会收集了学生意见，周教授对方案作了说明，林岚等同学在论坛发帖表达关切。\n" * 8
 
 
@@ -96,7 +97,8 @@ def press(*wanted: str, seconds: float = 30) -> None:
 def bar(kind: str) -> tuple[int, int] | None:
     """状态栏、导航栏或键盘占的上下边。各版本安卓叫法不同。"""
     names = {"top": "ITYPE_STATUS_BAR|statusBars", "bottom": "ITYPE_NAVIGATION_BAR|navigationBars", "keyboard": "ITYPE_IME|ime"}[kind]
-    for frame in re.finditer(rf"type=(?:{names}) frame=\[-?\d+,(-?\d+)\]\[-?\d+,(-?\d+)\] visible=true", shell("dumpsys window")):
+    box = r"\[-?\d+,(-?\d+)\]\[-?\d+,(-?\d+)\]"
+    for frame in re.finditer(rf"type=(?:{names}) frame={box}(?: visibleFrame=\S+)? visible=true", shell("dumpsys window")):
         if frame[1] != frame[2]:
             return int(frame[1]), int(frame[2])
     return None
@@ -165,6 +167,7 @@ class Page:
 
     def tap(self, selector: str, text: str = "", seconds: float = 30) -> None:
         """用手指点：先滚到中间，等它停下来，并确认没有被别的东西挡住。"""
+        until("系统的窗口收起来", lambda: re.search(rf"mCurrentFocus=.*{APP}/", shell("dumpsys window")))
         x, y = until(f"可以点 {selector} {text}", lambda: self.run(SPOT, selector, text), seconds)
         shell(f"input tap {round(x) + self.left} {round(y) + self.top}")
 
@@ -196,24 +199,24 @@ def clear_of_bars(page: Page, what: str, top: str = "", bottom: str = "") -> Non
             COVERED.append(f"{what}的 {selector} 被{name}挡住")
 
 
-def legible(what: str) -> None:
-    """状态栏和导航栏上的图标要和底色分得开。"""
+def contrast(top: int, bottom: int) -> tuple[int, int]:
+    """屏幕上这一条里最暗和最亮的地方。"""
     raw = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout
     width, height = struct.unpack("<II", raw[:8])
-    green = raw[len(raw) - width * height * 4 + 1::4]
+    strip = raw[len(raw) - width * height * 4 + 1::4][top * width:bottom * width]
+    return min(strip), max(strip)
+
+
+def legible(what: str) -> None:
+    """状态栏和导航栏上的图标要和底色分得开。"""
     for kind, name in (("top", "状态栏"), ("bottom", "导航栏")):
         if limit := bar(kind):
-            strip = green[limit[0] * width:limit[1] * width]
+            strip = contrast(*limit)
             clear = max(strip) - min(strip) > 80
             print(f"{what}：{name}的明暗 {min(strip)}–{max(strip)}{'' if clear else '，图标看不清'}")
             if not clear:
                 COVERED.append(f"{what}的{name}图标看不清")
-                if kind == "bottom":
-                    print(shell("cmd overlay list | grep -i navbar; cmd overlay lookup android android:integer/config_navBarInteractionMode; "
-                                "cmd overlay lookup android android:bool/config_navBarNeedsScrim; settings get secure navigation_mode; "
-                                f"dumpsys window windows | grep -E 'Window #|apr=|apparence|appearance' | grep -A3 {APP}; "
-                                "dumpsys activity service com.android.systemui/.SystemUIService LightBarController; "
-                                "dumpsys activity service com.android.systemui/.SystemUIService NavigationBarController | head -60", fails=True)[:9000])
+                print(shell(f"dumpsys window windows | grep -E 'Window #|apr=' | grep -A1 {APP}", fails=True))
 
 
 def notice() -> str:
@@ -235,17 +238,33 @@ def open_app() -> None:
     shell(f"am start -W -n {APP}/.MainActivity")
 
 
+def leave_and_end() -> None:
+    """回到桌面，然后像内存不够时那样结束进程。"""
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(6)   # 网页存的东西隔几秒才写进手机
+    # 后台任务正在跑的那几秒系统不肯结束它，隔一会儿再来
+    until("进程结束", lambda: shell(f"am kill {APP}; pidof {APP} || echo 没有了", fails=True) == "没有了", 60)
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     api = int(shell("getprop ro.build.version.sdk"))
     webview = re.search(r"Current WebView package.*?\((\S+), (\d+)", shell("dumpsys webviewupdate"))
     step(f"安卓 API {api}，{webview[1]} {webview[2]}")
     until("拿到 root", rooted, 60)
+    # 谷歌服务开机后不久会重启自己。网页组件用着它的字体，系统会把用到网页组件的 App 一起结束
+    shell("pm disable-user --user 0 com.google.android.gms", fails=True)
     adb("install", "-r", APK, timeout=180)
+    shell("logcat -G 16M", fails=True)
     if int(webview[2]) < 87:
         open_app()
-        see("请先更新系统的网页组件", seconds=60)
+        _, _, y = see("请先更新系统的网页组件", seconds=60)
+        time.sleep(5)
         shot("网页组件太旧")
+        dark, light = contrast(y - 10, y + 10)
+        assert light - dark > 80, f"标题没有画出来：{dark}–{light}"
+        legible("网页组件太旧")
+        assert not COVERED, "；".join(COVERED)
         return
 
     step("信任测试服务器的证书")   # 调试包信任用户装的证书，正式包不信任
@@ -279,10 +298,16 @@ def main() -> None:
     step("新建推演")
     page.tap("a.plus")
     page.fill("#nn", NAME)
-    page.fill("#nq", "推演这项教务改革在学生群体中的舆论走向。")
+    page.fill("#nq", QUESTION)
     page.tap("button", "粘贴文字")
     page.fill("textarea[rows='7']", MATERIAL)
     page.tap("button", "收起")
+    leave_and_end()
+    open_app()
+    page = Page()
+    page.tap("a.plus")
+    page.says(f"{len(MATERIAL)} 字")
+    assert page.js("[document.querySelector('#nn').value, document.querySelector('#nq').value]") == [NAME, QUESTION]
     shot("新建")
     page.tap("form > button")
     until("进入项目", lambda: page.js("location.hash").startswith("#/p/"), 90)
@@ -305,10 +330,7 @@ def main() -> None:
     shot("推演中")
 
     step("回到桌面并结束进程，等系统叫醒它发通知")
-    shell("input keyevent KEYCODE_HOME")
-    time.sleep(3)
-    # 后台任务正在跑的那几秒系统不肯结束它，隔一会儿再来
-    until("进程结束", lambda: shell(f"am kill {APP}; pidof {APP} || echo 没有了", fails=True) == "没有了", 60)
+    leave_and_end()
     begin = time.monotonic()
 
     def told():
@@ -423,6 +445,7 @@ if __name__ == "__main__":
         main()
     except BaseException:
         shot("失败时")
-        log = shell("logcat -d -t 3000", fails=True).splitlines()
-        print("\n".join([l for l in log if re.search(r"AndroidRuntime|Capacitor|chromium|mirofish|WM-|SystemUI.*Notif", l)][-150:]), flush=True)
+        log = shell("logcat -d", fails=True).splitlines()
+        print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
+                         and "Handling local request" not in l][-200:]), flush=True)
         raise
