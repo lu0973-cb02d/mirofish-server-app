@@ -47,7 +47,8 @@ def test_revision_never_decrypts_and_ignores_unselected_or_display_only_changes(
 
 
 @pytest.mark.parametrize("change", [
-    {"base_url": "https://changed.invalid/v1"}, {"model": "different-model"},
+    # A new endpoint needs the key entered again.
+    {"base_url": "https://changed.invalid/v1", "key": "different-fixture-model-key"}, {"model": "different-model"},
     {"key": "different-fixture-model-key"},
 ])
 def test_revision_ignores_model_changes_served_live_by_the_router(selected, change):

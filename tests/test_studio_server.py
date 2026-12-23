@@ -151,10 +151,10 @@ def test_discovery_uses_saved_key_but_draft_values_are_not_persisted(workbench, 
         return {"ok": True, "models": ["draft-model"], "message": "fixture", "latency_ms": 1}
     monkeypatch.setattr(connectivity, "discover_models", discover)
     response = call(workbench, "/studio-api/models/discover", method="POST", body={
-        "id": saved["id"], "base_url": "http://localhost:11434/v1", "model": "draft-model", "key": ""})
+        "id": saved["id"], "base_url": "https://example.invalid/draft/v1", "model": "draft-model", "key": ""})
     assert response.status_code == 200
     assert captured[0]["key"] == MODEL_KEY
-    assert captured[0]["base_url"] == "http://localhost:11434/v1"
+    assert captured[0]["base_url"] == "https://example.invalid/draft/v1"
     assert MODEL_KEY not in response.get_data(as_text=True)
     persisted = workbench.store.runtime_model(saved["id"])
     assert persisted["base_url"] == "https://example.invalid/v1"

@@ -23,6 +23,8 @@ dependencies = [
     # OASIS 社交媒体模拟
     "camel-oasis==0.2.5",
     "camel-ai==0.2.78",
+    # 列为直接依赖只是为了能给 Linux 指定 CPU 版的下载源
+    "torch>=2.9.1,<2.10",
     
     # 文件处理
     "PyMuPDF>=1.24.0",
@@ -54,3 +56,12 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
+
+# Linux 默认装 CPU 版：PyPI 的 Linux 版会带上好几个 GB 的显卡库，多数服务器用不到
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
