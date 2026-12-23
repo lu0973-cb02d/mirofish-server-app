@@ -1,5 +1,5 @@
 <template>
-  <div v-if="isDesktop" class="desktop-titlebar"><img src="/icon.png" alt="" /><span>MiroFish Studio</span><span class="desktop-titlebar-caption">本地推演工作台</span></div>
+  <div v-if="isDesktop" class="desktop-titlebar"><img src="/icon.png" alt="" /><span>MiroFish Studio</span><span class="desktop-titlebar-caption">{{ $t('common.desktopCaption') }}</span></div>
   <router-view />
 </template>
 
