@@ -83,7 +83,7 @@ class Client:
     def __init__(self, password: str):
         self.tls = ssl.create_default_context(cafile=str(CERT / "fullchain.pem"))
         self.token = ""
-        self.token = self.post("/studio-api/auth/login", {"password": password, "device": "check"})["token"]
+        self.token = self.post("/studio-api/auth/login", {"password": password, "device": "check"})["session"]
 
     def request(self, path: str, body: bytes | None = None, kind: str = "application/json"):
         headers = {"X-MiroFish-Studio": "1", "Content-Type": kind}
@@ -134,7 +134,9 @@ def prepare() -> None:
 
 
 def old_version(folder: Path) -> None:
-    """2.0.0 自带的 nginx 配置用了 Ubuntu 软件源里的 nginx 还不认识的写法，先改掉再装。"""
+    """2.0.0 的安装脚本在这两个 Ubuntu 上有两处过不去，先替它绕开：nginx 太旧，不认识单独的 http2 指令；
+    系统自带 Python 3.12 时，uv 不会建它要改权限的 python 目录。"""
+    Path("/opt/mirofish/python").mkdir(parents=True)
     source = folder / "old"
     source.mkdir()
     with tarfile.open(OLD) as archive:
@@ -195,9 +197,11 @@ def main() -> None:
           " backend/.venv/bin/python -m local_studio.remote_auth set-password",
           input=f"{PASSWORD}\n{PASSWORD}\n")
     client = Client(PASSWORD)
-    client.post("/studio-api/models", {"name": "假模型", "base_url": model.base_url, "model": "fake-model",
-                                       "key": "sk-check-model-key", "enabled": True})
-    client.post("/studio-api/zep", {"name": "假 Zep", "key": "z-check-zep-key", "enabled": True})
+    for kind, value in {"models": {"name": "假模型", "base_url": model.base_url, "model": "fake-model",
+                                   "key": "sk-check-model-key", "enabled": True},
+                        "zep": {"name": "假 Zep", "key": "z-check-zep-key", "enabled": True}}.items():
+        saved = client.post(f"/studio-api/{kind}", value)
+        client.post(f"/studio-api/{kind}/{saved['id']}/activate")
 
     step(f"用一条命令更新到 {VERSION}")
     shell(ONE_LINE)
