@@ -60,45 +60,37 @@
 
 Python 依赖和推荐模型约占 2.5 GB 磁盘。一场推演运行或等待采访时约占 1.3 GB 内存（12 个角色时实测）。
 
-1. 申请 HTTPS 证书：
+登录服务器，运行：
 
-   ```bash
-   apt-get install -y certbot
-   certbot certonly --standalone -d <你的域名>
-   ```
+```bash
+curl -fsSL https://raw.githubusercontent.com/lu0973-cb02d/mirofish-server-app/main/deploy/server/get.sh | sudo bash -s -- <你的域名>
+```
 
-2. 在电脑上打包代码，传到服务器：
+它会申请 HTTPS 证书（第一次会问邮箱和是否同意条款），下载代码，安装 nginx、uv 和 Python 运行环境，构建网页，下载约 1.1 GB 的推荐模型，创建 `mirofish` 用户和系统服务，最后让你设置访问密码（至少 10 位，输入时不显示）。装完用浏览器打开 `https://<你的域名>:8443` 就能登录网页版，手机 App 也填这个地址。
 
-   ```bash
-   git archive --format=tar.gz -o mirofish.tgz HEAD
-   scp mirofish.tgz root@<服务器>:/root/
-   ```
+- 80 端口上已经有网站时，先自己申请证书再运行：`apt-get install -y python3-certbot-nginx`，然后 `certbot certonly --nginx -d <你的域名>`。
+- 服务器连不上 Hugging Face 时，在命令最后加 `--skip-model` 跳过下载，或在 `/etc/mirofish/studio.env` 里写一行 `HF_ENDPOINT=<镜像地址>` 再运行一次。没有推荐模型也能推演，只是信息流平台会改用随机推荐，角色看到的帖子不按兴趣排。
+- 想装自己改过的代码时，在电脑上打包传过去，再安装：
 
-3. 在服务器上安装（会安装 nginx、uv 和 Python 运行环境，构建网页，下载约 1.1 GB 的推荐模型，创建 `mirofish` 用户和系统服务）：
+  ```bash
+  git archive --format=tar.gz -o mirofish.tgz HEAD
+  scp mirofish.tgz deploy/server/install.sh root@<服务器>:/root/
+  ssh -t root@<服务器> bash /root/install.sh /root/mirofish.tgz <你的域名>
+  ```
 
-   ```bash
-   mkdir -p /root/mf-src && tar -xzf /root/mirofish.tgz -C /root/mf-src
-   bash /root/mf-src/deploy/server/install.sh /root/mirofish.tgz <你的域名>
-   ```
-
-   服务器连不上 Hugging Face 时，加 `--skip-model` 跳过下载，或在 `/etc/mirofish/studio.env` 里写一行 `HF_ENDPOINT=<镜像地址>` 再运行一次。没有推荐模型也能推演，只是信息流平台会改用随机推荐，角色看到的帖子不按兴趣排。
-
-4. 设置访问密码（至少 10 位，输入时不显示）：
-
-   ```bash
-   sudo -u mirofish env MIROFISH_DATA_ROOT=/var/lib/mirofish/data \
-     /opt/mirofish/app/backend/.venv/bin/python -m local_studio.remote_auth set-password
-   ```
-
-5. 检查：`curl https://<你的域名>:8443/studio-health` 应返回服务名和版本。用浏览器打开 `https://<你的域名>:8443` 可以登录网页版。
-
-加密 API 密钥用的钥匙文件 `/var/lib/mirofish/vault/vault.key` 会在第一次保存密钥时自动生成。**请单独备份它**，丢了就解不开已保存的密钥，只能重新填写。
+加密 API 密钥用的钥匙文件 `/var/lib/mirofish/vault/vault.key` 会在第一次保存密钥时自动生成。丢了它就解不开已保存的密钥，只能重新填写。整机备份里有它。
 
 ## 日常维护
 
+装好后服务器上有一个 `mirofish` 命令，运行 `mirofish help` 看全部用法。
+
 ### 更新
 
-用新代码重复上面的第 2、3 步。项目、密钥和密码都会保留。
+```bash
+mirofish update
+```
+
+项目、密钥和密码都会保留。2.0 和更早的版本还没有这个命令，重新运行一次上面的安装命令就行。
 
 - 有任务在跑时会先问你要不要继续。在脚本里自动更新时要加 `--force`，否则会停下。
 - 更新会关掉还开着的采访环境，之后要重新推演才能再采访角色。
@@ -121,7 +113,7 @@ Python 依赖和推荐模型约占 2.5 GB 磁盘。一场推演运行或等待�
 
 ```bash
 MIROFISH_TORCH_INDEX=https://download.pytorch.org/whl/cu128 \
-  bash /root/mf-src/deploy/server/install.sh /root/mirofish.tgz <你的域名>
+  mirofish update
 ```
 
 ### 回到旧版本
@@ -138,11 +130,19 @@ systemctl daemon-reload && systemctl start mirofish-studio
 
 ### 换域名
 
-先给新域名申请证书，再用新域名运行一次安装脚本。之后在 App 里退出登录，填新地址。
+先让新域名指向这台服务器，再用新域名运行一次安装命令，证书会自动申请。之后在 App 里退出登录，填新地址。
 
 ### 备份
 
-有变化时每 15 分钟自动备份一次，存在 `/var/lib/mirofish/data/record_backups`，最多 20 份。也可以在 App 的设置里手动备份和恢复。备份不含 API 密钥和 Zep 云端的图谱，请另外复制一份到别的机器。
+**整机备份**，用来换服务器或防止硬盘损坏。包含项目、报告、API 密钥、访问密码和设置，不含可以重新下载的模型和 Zep 云端的图谱：
+
+```bash
+mirofish backup mirofish-backup.tgz
+```
+
+文件里有解开密钥用的钥匙，请存到别的机器上，不要公开。换到新服务器时，在安装命令最后加上 `--restore <备份文件>`，装好就能用原来的密码登录。只能放回到还没有数据的服务器上，不会盖掉已有的数据。
+
+**自动备份**：有变化时每 15 分钟一次，存在 `/var/lib/mirofish/data/record_backups`，最多 20 份。也可以在 App 的设置里手动备份和恢复。它不含 API 密钥，而且和原数据在同一台机器上，不能代替整机备份。
 
 ### 卸载
 
@@ -152,7 +152,7 @@ rm /etc/systemd/system/mirofish-studio.service && systemctl daemon-reload
 rm /etc/nginx/sites-enabled/mirofish /etc/nginx/sites-available/mirofish /etc/nginx/mirofish-proxy.conf
 systemctl reload nginx
 rm /etc/letsencrypt/renewal-hooks/deploy/mirofish-nginx-reload.sh
-rm -rf /opt/mirofish /etc/mirofish
+rm -rf /opt/mirofish /etc/mirofish /usr/local/bin/mirofish
 ```
 
 项目、报告、备份和密钥都在 `/var/lib/mirofish`。确定不再需要后再删除它，并运行 `userdel mirofish`。

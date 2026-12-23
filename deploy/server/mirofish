@@ -1,0 +1,56 @@
+#!/bin/bash
+# 服务器上的管理命令，由 install.sh 放到 /usr/local/bin/mirofish
+set -euo pipefail
+
+ROOT="${ROOT:-}"
+APP="$ROOT/opt/mirofish/app"
+
+usage() {
+  cat <<'TEXT'
+用法：mirofish <命令>
+
+  update [选项]    更新到最新版本，项目、密钥和密码都保留
+                   --force 有任务在跑也更新；--ref <提交> 装指定的版本
+  password         设置或修改访问密码
+  backup [文件]    整机备份：项目、报告、密钥、密码和设置，不含可以重新下载的模型
+  status           看服务有没有在运行
+  logs             看最近 200 行日志
+  restart          重启服务（会中断正在跑的任务）
+TEXT
+}
+
+# 停掉不必要：数据文件都是写好再换上的。任务在跑时只是可能少最后几步
+backup() {
+  local out="${1:-$PWD/mirofish-$(date +%Y%m%d-%H%M%S).tgz}" code=0 running
+  [ ! -e "$out" ] || { echo "错误：$out 已经存在。" >&2; exit 1; }
+  running="$(count_running_tasks)"
+  [ "${running% *}" = 0 ] || echo "注意：有 ${running% *} 个任务正在跑，备份里会缺它们最后的几步。" >&2
+  (umask 077 && tar -czf "$out" --exclude=var/lib/mirofish/huggingface --exclude=var/lib/mirofish/.cache \
+    --warning=no-file-changed -C "$ROOT/" var/lib/mirofish etc/mirofish) || code=$?
+  # 1 表示有文件在打包时变了，备份仍然可用
+  [ "$code" -le 1 ] || { rm -f -- "$out"; echo "错误：备份没有做完。" >&2; exit 1; }
+  echo "备份好了：$out"
+  echo "里面有解开 API 密钥用的钥匙文件，请存到别的机器上，不要公开。"
+  echo "在新服务器上放回：安装命令后面加 --restore <备份文件>"
+}
+
+main() {
+  local command="${1:-help}"
+  [ "$#" = 0 ] || shift
+  case "$command" in help|-h|--help) usage; return ;; esac
+  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || exec sudo "$0" "$command" "$@"
+  # shellcheck source=install.sh
+  source "$APP/deploy/server/install.sh"
+  case "$command" in
+    # 更新会把正在用的这个文件也换掉，所以交给 get.sh 之后就不再回来
+    update) exec bash "$APP/deploy/server/get.sh" "$@" ;;
+    password) set_password ;;
+    backup) backup "$@" ;;
+    status) systemctl status mirofish-studio --no-pager ;;
+    logs) journalctl -u mirofish-studio -n 200 --no-pager ;;
+    restart) systemctl restart mirofish-studio ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

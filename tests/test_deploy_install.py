@@ -24,6 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 REPO = Path(__file__).resolve().parents[1]
 INSTALL = REPO / "deploy" / "server" / "install.sh"
+GET = REPO / "deploy" / "server" / "get.sh"
+MANAGE = REPO / "deploy" / "server" / "mirofish"
 DOMAIN = "mf.example.com"
 
 REAL_TOOLS = (
@@ -33,18 +35,23 @@ REAL_TOOLS = (
 
 # 每个假命令先记一笔，行为由 $FAKE 目录里的开关文件控制
 FAKES = {
-    "id": "exit 0",
+    "id": "echo 0",
     "useradd": "exit 0",
     "chown": "exit 0",
     "ufw": "exit 0",
     "journalctl": "echo '日志内容'",
     "sleep": "exit 0",
-    "runuser": '[ ! -f "$FAKE/model_fail" ]',
+    "runuser": 'case "$*" in *set-password) mkdir -p "$ROOT/var/lib/mirofish/data/studio_data"; '
+               """echo '{"password": {}}' > "$ROOT/var/lib/mirofish/data/studio_data/remote_auth.json"; exit;; esac\n"""
+               '[ ! -f "$FAKE/model_fail" ]',
+    "certbot": 'for name; do :; done; cert="$ROOT/etc/letsencrypt/live/$name"; [ ! -f "$FAKE/certbot_fail" ] || exit 1; '
+               'mkdir -p "$cert"; touch "$cert/fullchain.pem" "$cert/privkey.pem"',
     "nginx": '[ ! -f "$FAKE/nginx_fail" ]',
     "apt-get": '[ "$1" != install ] || { cp "$FAKE/nginx.stub" "$FAKE/bin/nginx"; '
                'mkdir -p "$ROOT/etc/nginx/sites-enabled"; touch "$ROOT/etc/nginx/sites-enabled/default"; }',
     "systemctl": '[ "$1" != is-active ] || [ -f "$FAKE/active" ]',
-    "curl": '[ "$(cat "$ROOT/opt/mirofish/app/VERSION" 2>/dev/null)" != bad ]',
+    "curl": 'case "$*" in *github.com*/archive/*) for out; do :; done; cp "$FAKE/download.tgz" "$out"; exit;; esac\n'
+            '[ "$(cat "$ROOT/opt/mirofish/app/VERSION" 2>/dev/null)" != bad ]',
     "uv": '[ "$1" != sync ] || { mkdir -p .venv/bin && cp "$FAKE/python.stub" .venv/bin/python; }',
     "node": "echo v22.0.0",
     "npm": '[ ! -f "$FAKE/npm_fail" ] || exit 1\n'
@@ -99,7 +106,7 @@ class Server:
     def forget_calls(self):
         (self.fake / "calls").unlink(missing_ok=True)
 
-    def bundle(self, version: str, *, dist: bool = True) -> Path:
+    def bundle(self, version: str, *, dist: bool = True, folder: str = "") -> Path:
         path = self.base / f"{version}.tar.gz"
         files = {
             "VERSION": version,
@@ -115,7 +122,7 @@ class Server:
         with tarfile.open(path, "w:gz") as archive:
             for name, text in files.items():
                 data = text.encode("utf-8")
-                info = tarfile.TarInfo(name)
+                info = tarfile.TarInfo(folder + name)
                 info.size, info.mode = len(data), 0o644
                 archive.addfile(info, io.BytesIO(data))
         return path
@@ -132,6 +139,23 @@ class Server:
         return subprocess.run(self.command(version, *flags, dist=dist), env=self.environment(**env),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               encoding="utf-8", timeout=30)
+
+    def run(self, *command: str, typed: str | None = None) -> subprocess.CompletedProcess:
+        """typed 不是 None 时，像有人坐在终端前那样运行，并输入这些字。"""
+        arguments = [str(self.bin / "bash"), *map(str, command)]
+        if typed is None:
+            return subprocess.run(arguments, env=self.environment(), stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=30)
+        import pty
+
+        controller, terminal = pty.openpty()
+        try:
+            os.write(controller, typed.encode())
+            return subprocess.run(arguments, env=self.environment(), stdin=terminal, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=30)
+        finally:
+            os.close(controller)
+            os.close(terminal)
 
     def previous_versions(self) -> list[Path]:
         return sorted(self.path("opt/mirofish").glob("app.prev.*"))
@@ -355,20 +379,10 @@ def test_second_interrupt_does_not_cut_the_rollback_short(server):
 
 @pytest.mark.parametrize("answer,updated", [("y", True), ("", False)])
 def test_running_task_asks_in_terminal(server, answer, updated):
-    import pty
-
     installed(server)
     server.start_task()
-    command = server.command("v2")
-    controller, terminal = pty.openpty()
-    try:
-        os.write(controller, (answer + "\n").encode())
-        result = subprocess.run(command, env=server.environment(), stdin=terminal,
-                                capture_output=True, timeout=30)
-    finally:
-        os.close(controller)
-        os.close(terminal)
-    assert (result.returncode == 0) is updated, result.stderr.decode()
+    result = server.run(*server.command("v2")[1:], typed=answer + "\n")
+    assert (result.returncode == 0) is updated, result.stderr
     assert server.read("opt/mirofish/app/VERSION") == ("v2" if updated else "v1")
 
 
@@ -400,3 +414,97 @@ def test_bad_arguments_change_nothing(server):
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert result.returncode != 0 and message in result.stderr, (arguments, result.stderr)
     assert not server.path("opt").exists() and not server.calls()
+
+
+def test_the_archive_github_makes_and_the_remembered_domain(server):
+    # GitHub 的包多一层目录；更新时不用再写域名
+    assert "第一次安装要写域名" in server.run(INSTALL, server.bundle("v1")).stderr
+    installed(server)
+    result = server.run(INSTALL, server.bundle("v2", folder="mirofish-server-app-main/"))
+    assert result.returncode == 0, result.stderr
+    assert server.read("opt/mirofish/app/VERSION") == "v2"
+    assert server.read("etc/mirofish/studio.env") == f"MIROFISH_PUBLIC_HOSTS={DOMAIN}:8443\n"
+    assert not server.path("opt/mirofish/app.inner").exists()
+
+
+def test_a_missing_certificate_is_requested_when_someone_is_there(server):
+    bundle, name = server.bundle("v1"), "new.example.com"
+    assert "certbot" in server.run(INSTALL, bundle, name).stderr and not server.calls()
+    (server.fake / "certbot_fail").touch()
+    result = server.run(INSTALL, bundle, name, typed="")
+    assert result.returncode != 0 and "80 端口" in result.stderr
+    assert not server.path("opt").exists()
+    (server.fake / "certbot_fail").unlink()
+    result = server.run(INSTALL, bundle, name, typed="")
+    assert result.returncode == 0, result.stderr
+    assert f"certbot certonly --standalone -d {name}" in server.calls()
+    assert name in server.read("etc/nginx/sites-available/mirofish")
+
+
+def test_the_password_is_asked_for_once(server):
+    def asked():
+        return sum("set-password" in call for call in server.calls())
+
+    result = server.install("v1")
+    assert "mirofish password" in result.stdout and not asked()
+    result = server.run(*server.command("v2")[1:], typed="")
+    assert result.returncode == 0 and asked() == 1 and "还没有访问密码" not in result.stdout
+    server.run(*server.command("v3")[1:], typed="")
+    assert asked() == 1
+
+
+def test_downloading_from_github(server):
+    shutil.copy(server.bundle("v1", folder="mirofish-server-app-abc/"), server.fake / "download.tgz")
+    result = server.run(GET, DOMAIN, "--ref", "claude/some-branch", "--skip-model")
+    assert result.returncode == 0, result.stderr
+    assert server.read("opt/mirofish/app/VERSION") == "v1"
+    calls = server.calls()
+    assert any("/archive/claude/some-branch.tar.gz" in call for call in calls)
+    assert not any("--download" in call for call in calls)
+    assert "--ref" in server.run(GET, DOMAIN, "--ref", "a b;c").stderr
+    # 只剩测试自己建的目录，下载的东西都清掉了
+    assert not [path for path in server.base.iterdir() if path.name.startswith("tmp")]
+
+
+def test_a_backup_brings_a_new_server_back(server, tmp_path):
+    installed(server)
+    data = server.path("var/lib/mirofish")
+    for name, text in {"data/studio_data/remote_auth.json": '{"password": {}}', "vault/vault.key": "钥匙",
+                       "huggingface/model.bin": "可以重新下载"}.items():
+        (data / name).parent.mkdir(parents=True, exist_ok=True)
+        (data / name).write_text(text, encoding="utf-8")
+    settings = server.path("etc/mirofish/studio.env")
+    settings.write_text(settings.read_text() + "HF_ENDPOINT=https://mirror.example\n")
+    manage, backup = server.path("usr/local/bin/mirofish"), tmp_path / "全部.tgz"
+    server.start_task()
+    result = server.run(manage, "backup", backup)
+    assert result.returncode == 0 and "1 个任务正在跑" in result.stderr, result.stderr
+    assert backup.stat().st_mode & 0o077 == 0
+    assert server.run(manage, "backup", backup).returncode != 0
+
+    fresh = Server(tmp_path / "fresh")
+    result = fresh.install("v2", "--restore", str(backup))
+    assert result.returncode == 0, result.stderr
+    assert "还没有访问密码" not in result.stdout
+    assert fresh.read("var/lib/mirofish/vault/vault.key") == "钥匙"
+    assert "HF_ENDPOINT=https://mirror.example" in fresh.read("etc/mirofish/studio.env")
+    assert not fresh.path("var/lib/mirofish/huggingface").exists()
+    assert not fresh.path("var/lib/mirofish/restore.tmp").exists()
+
+    # 已经有数据时不覆盖；不是整机备份的文件不接受
+    result = fresh.install("v3", "--restore", str(backup))
+    assert result.returncode != 0 and "已经有数据" in result.stderr
+    assert fresh.read("opt/mirofish/app/VERSION") == "v2"
+    other = Server(tmp_path / "other")
+    result = other.install("v1", "--restore", str(other.bundle("x")))
+    assert result.returncode != 0 and "不是整机备份" in result.stderr and not other.path("opt").exists()
+
+
+def test_the_management_command_explains_itself(server):
+    installed(server)
+    manage = server.path("usr/local/bin/mirofish")
+    assert manage.stat().st_mode & 0o777 == 0o755
+    assert "mirofish <命令>" in server.run(manage).stdout
+    assert server.run(manage, "nonsense").returncode == 2
+    server.run(manage, "password")
+    assert any("set-password" in call for call in server.calls())

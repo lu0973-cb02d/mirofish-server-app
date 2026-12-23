@@ -1,9 +1,11 @@
 #!/bin/bash
-# 在服务器上以 root 运行：bash install.sh <代码压缩包> <公网域名> [--force] [--skip-model]
+# 在服务器上以 root 运行：bash install.sh <代码压缩包> [公网域名] [选项]
+# 一般不用直接运行它：同目录的 get.sh 会从 GitHub 下载代码再调用它。
 # 只安装/更新 MiroFish：对外用 8443 端口，不占用 443，不改动服务器上的其他网站。
-# 需要先用 certbot 为该域名申请好证书（/etc/letsencrypt/live/<域名>/）。
-#   --force       有任务在跑也直接更新
-#   --skip-model  不下载推荐模型（约 1.1 GB）
+# 更新时不写域名就沿用原来的。域名还没有证书时，会当场用 certbot 申请。
+#   --force           有任务在跑也直接更新
+#   --skip-model      不下载推荐模型（约 1.1 GB）
+#   --restore <文件>  放回整机备份（mirofish backup 生成的），只用在还没有数据的服务器上
 # 有显卡的机器可设置 MIROFISH_TORCH_INDEX（如 https://download.pytorch.org/whl/cu128），
 # 设置一次后会记住；设为 none 则改回 CPU 版。
 set -euo pipefail
@@ -18,8 +20,9 @@ ETC="$ROOT/etc/mirofish"
 STATE="$ROOT/var/lib/mirofish"
 NGX="$ROOT/etc/nginx"
 UNIT="$ROOT/etc/systemd/system/mirofish-studio.service"
+USAGE="用法：bash install.sh <代码压缩包> [公网域名] [--force] [--skip-model] [--restore <备份文件>]"
 
-BUNDLE="" NAME="" FORCE=0 SKIP_MODEL=0
+BUNDLE="" NAME="" FORCE=0 SKIP_MODEL=0 RESTORE=""
 WORK="" PREV="" TORCH_INDEX=""
 NGINX_CHANGED=0 SWITCHING=0 NEW_IN_PLACE=0 COMMITTED=0 TASKS_CONFIRMED=0
 
@@ -27,19 +30,34 @@ die() { echo "错误：$*" >&2; exit 1; }
 warn() { echo "注意：$*" >&2; }
 say() { echo "==> $*"; }
 
+# 上次安装时用的域名
+installed_name() {
+  [ ! -f "$ETC/studio.env" ] || sed -n '/^MIROFISH_PUBLIC_HOSTS=/{s/^[^=]*=\([^:,]*\).*/\1/p;q;}' "$ETC/studio.env"
+}
+
 parse_args() {
-  local usage="用法：bash install.sh <代码压缩包> <公网域名> [--force] [--skip-model]"
-  local positional=() arg
-  for arg in "$@"; do
-    case "$arg" in
+  local positional=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
       --force) FORCE=1 ;;
       --skip-model) SKIP_MODEL=1 ;;
-      -*) die "不认识的参数 $arg。$usage" ;;
-      *) positional+=("$arg") ;;
+      --restore) [ "$#" -gt 1 ] || die "--restore 后面要写备份文件。$USAGE"; RESTORE="$2"; shift ;;
+      -*) die "不认识的参数 $1。$USAGE" ;;
+      *) positional+=("$1") ;;
     esac
+    shift
   done
-  [ "${#positional[@]}" -eq 2 ] || die "缺少参数。$usage"
-  BUNDLE="${positional[0]}" NAME="${positional[1]}"
+  case "${#positional[@]}" in
+    1) NAME="$(installed_name)"; [ -n "$NAME" ] || die "缺少参数，第一次安装要写域名。$USAGE" ;;
+    2) NAME="${positional[1]}" ;;
+    *) die "缺少参数或参数太多。$USAGE" ;;
+  esac
+  BUNDLE="${positional[0]}"
+}
+
+has_certificate() {
+  local cert="$ROOT/etc/letsencrypt/live/$NAME"
+  [[ -f $cert/fullchain.pem && -f $cert/privkey.pem ]]
 }
 
 check_inputs() {
@@ -48,10 +66,31 @@ check_inputs() {
   [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "请用 root 运行（例如在命令前加 sudo）。"
   [ -f "$BUNDLE" ] || die "找不到代码压缩包 $BUNDLE，请先把它传到服务器上，再写对路径。"
   [[ $NAME =~ $domain ]] || die "域名 $NAME 格式不对，只写域名本身，例如 mf.example.com（不带 https:// 和端口）。"
-  local cert="$ROOT/etc/letsencrypt/live/$NAME"
-  [[ -f $cert/fullchain.pem && -f $cert/privkey.pem ]] ||
+  has_certificate || [ -t 0 ] ||
     die "没有找到 /etc/letsencrypt/live/$NAME/ 里的证书，请先运行 certbot certonly --standalone -d $NAME 申请证书。"
   command -v python3 >/dev/null || die "缺少 python3，请先运行 apt-get install -y python3。"
+  [ -z "$RESTORE" ] || check_restore
+}
+
+check_restore() {
+  local existing=("$STATE/data"/*) count
+  [ -f "$RESTORE" ] || die "找不到备份文件 $RESTORE。"
+  [ ! -e "${existing[0]}" ] ||
+    die "这台服务器上已经有数据，不会用备份盖掉它。如果是上一次放回的，去掉 --restore 再运行；想换成备份里的，先把 /var/lib/mirofish/data 移到别处。"
+  count="$(tar -tzf "$RESTORE" 2>/dev/null | grep -cE '^(\./)?var/lib/mirofish/data/')" || true
+  [ "${count:-0}" -gt 0 ] || die "$RESTORE 不是整机备份，里面没有 var/lib/mirofish/data。"
+}
+
+# certbot 会自己问邮箱和服务条款，所以只在有人守着终端时申请
+ensure_certificate() {
+  has_certificate && return 0
+  say "申请 $NAME 的 HTTPS 证书"
+  if ! command -v certbot >/dev/null; then
+    apt-get update -y
+    DEBIAN_FRONTEND=noninteractive apt-get install -y certbot
+  fi
+  certbot certonly --standalone -d "$NAME" && has_certificate ||
+    die "证书没有申请成功。请确认域名已经指向这台服务器，80 端口没有被占用或被防火墙拦住，再运行一次。80 端口上已经有网站时，先装 python3-certbot-nginx，再运行 certbot certonly --nginx -d $NAME。"
 }
 
 # 输出正在跑的任务数和还能采访角色的推演数。任务记录和写图谱都是引擎进程里的线程，服务没在运行时它们一定不在跑。
@@ -134,6 +173,14 @@ unpack() {
   rm -rf -- "$NEW" "$OPT/app.failed"
   mkdir -p "$NEW"
   tar -xzf "$BUNDLE" -C "$NEW" || die "压缩包解不开，请重新打包上传。"
+  # GitHub 打的包把代码放在一层目录里
+  local inner=("$NEW"/*)
+  if [ "${#inner[@]}" = 1 ] && [ -d "${inner[0]}/backend" ]; then
+    rm -rf -- "$OPT/app.inner"
+    mv "${inner[0]}" "$OPT/app.inner"
+    rm -rf -- "$NEW"
+    mv "$OPT/app.inner" "$NEW"
+  fi
   [[ -f $NEW/backend/pyproject.toml && -d $NEW/local_studio && -f $NEW/deploy/server/nginx-mirofish.conf ]] ||
     die "压缩包里缺少 backend、local_studio 或 deploy，请在项目根目录打包。"
 }
@@ -297,6 +344,22 @@ write_env() {
   fi
 }
 
+restore_data() {
+  local from="$STATE/restore.tmp"
+  say "放回备份里的数据"
+  rm -rf -- "$from"
+  mkdir -p "$from"
+  tar -xzf "$RESTORE" -C "$from" --no-same-owner || { rm -rf -- "$from"; die "备份解不开：$RESTORE"; }
+  # 同一块磁盘上用硬链接搬，不占双份空间
+  cp -al "$from/var/lib/mirofish/." "$STATE/"
+  if [ -f "$from/etc/mirofish/studio.env" ] && [ ! -f "$ETC/studio.env" ]; then
+    cp "$from/etc/mirofish/studio.env" "$ETC/studio.env"
+  fi
+  rm -rf -- "$from"
+  chown -R mirofish:mirofish "$STATE"
+  chmod 700 "$STATE" "$STATE/data" "$STATE/vault"
+}
+
 wait_healthy() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   while true; do
@@ -405,10 +468,30 @@ download_model() {
     warn "推荐模型没有下载成功，信息流平台会改用随机推荐。可以在 /etc/mirofish/studio.env 里设置 HF_ENDPOINT 后重新运行。"
 }
 
+has_password() {
+  [ -f "$STATE/data/studio_data/remote_auth.json" ] && grep -q '"password"' "$STATE/data/studio_data/remote_auth.json"
+}
+
+set_password() {
+  (cd "$APP" && runuser -u mirofish -- env MIROFISH_DATA_ROOT="$STATE/data" \
+    "$APP/backend/.venv/bin/python" -m local_studio.remote_auth set-password)
+}
+
+finish() {
+  if ! has_password && [ -t 0 ]; then
+    say "设置访问密码，手机 App 和网页登录时用"
+    set_password || set_password || true
+  fi
+  echo "安装完成：https://$NAME:8443"
+  has_password || echo "还没有访问密码，运行 mirofish password 设置后才能登录。"
+  echo "以后更新运行 mirofish update，其他用法见 mirofish help。"
+}
+
 main() {
   parse_args "$@"
   check_inputs
   check_running_tasks
+  ensure_certificate
   WORK="$(mktemp -d)"
   trap on_exit EXIT
   trap 'exit 130' INT TERM HUP
@@ -427,6 +510,7 @@ main() {
   check_running_tasks
   ensure_nginx
   apply_nginx
+  [ -z "$RESTORE" ] || restore_data
   switch_app
   say "检查服务"
   if ! wait_healthy; then
@@ -438,6 +522,8 @@ main() {
 
   remember_choices
   install_renewal_hook
+  mkdir -p "$ROOT/usr/local/bin"
+  install -m 755 "$APP/deploy/server/mirofish" "$ROOT/usr/local/bin/mirofish"
   { systemctl enable --now nginx && systemctl reload nginx; } ||
     die "服务已经启动，但 nginx 没能重新加载，请运行 systemctl status nginx 查看原因。"
   if command -v ufw >/dev/null; then
@@ -445,9 +531,7 @@ main() {
   fi
   prune_old_versions
   [ "$SKIP_MODEL" = 1 ] || download_model
-
-  echo "安装完成。设置访问密码："
-  echo "  cd /opt/mirofish/app && sudo -u mirofish env MIROFISH_DATA_ROOT=/var/lib/mirofish/data /opt/mirofish/app/backend/.venv/bin/python -m local_studio.remote_auth set-password"
+  finish
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
