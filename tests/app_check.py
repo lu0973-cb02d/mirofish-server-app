@@ -224,6 +224,13 @@ def notice() -> str:
     return ""
 
 
+def scheduled() -> str:
+    """系统给 App 排的后台任务，和它们还在等什么。"""
+    return shell(f"date; dumpsys jobscheduler {APP} | grep -vE '^ *$' | head -150; am get-standby-bucket {APP}; "
+                 "dumpsys connectivity | grep -E 'NetworkAgentInfo|VALIDATED' | cut -c1-400 | head -8; dumpsys deviceidle | grep -E 'mState|mLight|mCharging|mScreenOn'; "
+                 "dumpsys battery | head -12; logcat -d | grep -E 'WM-|JobScheduler|am_kill|am_proc|mirofish' | tail -60", fails=True)
+
+
 def open_app() -> None:
     shell(f"am start -W -n {APP}/.MainActivity")
 
@@ -303,7 +310,14 @@ def main() -> None:
     # 后台任务正在跑的那几秒系统不肯结束它，隔一会儿再来
     until("进程结束", lambda: shell(f"am kill {APP}; pidof {APP} || echo 没有了", fails=True) == "没有了", 60)
     begin = time.monotonic()
-    message = until("报告写好的通知", lambda: "报告写好了" in notice() and notice(), 480)
+
+    def told():
+        if time.monotonic() - begin > 210 and not told.shown:
+            told.shown = True
+            print(scheduled(), flush=True)
+        return "报告写好了" in notice() and notice()
+    told.shown = False
+    message = until("报告写好的通知", told, 480)
     print(f"{time.monotonic() - begin:.0f} 秒后收到：{message}")
     assert NAME in message, message
 
