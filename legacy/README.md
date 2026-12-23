@@ -1,4 +1,4 @@
-# 停用的部署和打包文件
+# 停用的文件
 
 这里的文件都不再使用，留着只为查旧做法。
 
@@ -13,3 +13,7 @@
 ## Windows 打包
 
 `desktop/`、`packaging/` 和 `scripts/` 是早期两套桌面壳和打包脚本，按原来的目录存放。现在的入口是 `desktop/main.cjs`、`desktop/electron-builder.*.json` 和 `scripts/stage-full-runtime.py`，步骤见 `packaging/WINDOWS_PACKAGING.md`。
+
+## 网页
+
+`frontend/` 里是旧首页 `Home.vue`、旧流程页 `Process.vue` 和旧历史记录 `HistoryDatabase.vue`。现在的入口见 `frontend/src/router/index.js`：工作台是 `StudioView.vue`，新建是 `NewSimulationView.vue`，流程是 `MainView.vue`。
