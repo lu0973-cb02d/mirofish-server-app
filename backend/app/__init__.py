@@ -46,14 +46,15 @@ def create_app(config_class=Config):
         CORS(app, resources={r"/api/*": {"origins": ["http://127.0.0.1:3000", "http://localhost:3000"]}})
     
     # 注册模拟进程清理函数（确保服务器关闭时终止所有模拟进程）
+    from .services.report_agent import ReportManager
     from .services.simulation_runner import SimulationRunner
     SimulationRunner.register_cleanup()
     if should_log_startup:
         logger.info("已注册模拟进程清理函数")
-    # 上次关闭时被一起结束的采访环境，状态文件可能还写着"在运行"
-    stale_envs = SimulationRunner.reconcile_stale_environments()
-    if stale_envs:
-        logger.info(f"已把失效的采访环境标为关闭: {stale_envs}")
+    # 上次没来得及收尾的推演、采访环境和报告，状态可能还写着"进行中"
+    recovered = SimulationRunner.recover_after_restart() + ReportManager.fail_interrupted()
+    if recovered:
+        logger.info(f"已收拾上次中断的任务: {recovered}")
     
     # 请求日志中间件
     @app.before_request

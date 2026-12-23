@@ -92,28 +92,13 @@ def test_project_reset_refuses_a_graph_with_an_active_simulation(monkeypatch):
     assert "sim-active" in body["error"]
 
 
-def test_graph_delete_cannot_discard_an_updater_during_finalization(monkeypatch):
+def test_a_graph_is_in_use_while_a_finished_run_is_still_written_into_it(monkeypatch):
     monkeypatch.setattr(
         graph_api.ZepGraphMemoryManager,
         "get_simulation_ids_for_graph",
         classmethod(lambda _cls, _graph_id: ["sim-finalizing"]),
     )
-    discarded = []
-    monkeypatch.setattr(
-        graph_api.ZepGraphMemoryManager,
-        "discard_inactive_updater",
-        classmethod(
-            lambda _cls, simulation_id: discarded.append(simulation_id)
-        ),
-    )
-    lock = graph_api.SimulationRunner._finalization_lock("sim-finalizing")
-    lock.acquire()
-    try:
-        assert graph_api._active_graph_consumers("graph-1") == ["sim-finalizing"]
-    finally:
-        lock.release()
-
-    assert discarded == []
+    assert graph_api._active_graph_consumers("graph-1") == ["sim-finalizing"]
 
 
 def test_repeated_build_request_reuses_the_existing_task(monkeypatch):
@@ -368,6 +353,7 @@ def test_graph_reset_and_memory_start_cannot_cross_between_delete_and_clear(
         classmethod(lambda _cls, _project: None),
     )
     monkeypatch.setattr(simulation_api, "SimulationManager", Simulations)
+    monkeypatch.setattr(simulation_api, "_check_simulation_prepared", lambda *_args: (True, {}))
     monkeypatch.setattr(
         simulation_api.ProjectManager,
         "get_project",

@@ -196,7 +196,7 @@ def backend_case(selected, monkeypatch):
                                         "LLM_BASE_URL": "https://old.invalid/v1", "LLM_MODEL_NAME": "old-model",
                                         "ZEP_API_KEY": "old-zep-fixture"})
     tasks = []
-    runner = types.SimpleNamespace(register_cleanup=lambda: None, reconcile_stale_environments=lambda: [], _run_states={}, _processes={})
+    runner = types.SimpleNamespace(register_cleanup=lambda: None, recover_after_restart=lambda: [], _run_states={}, _processes={})
     for name in ("utils", "services", "models"):
         module = types.ModuleType(prefix + "." + name)
         module.__path__ = []
@@ -206,6 +206,7 @@ def backend_case(selected, monkeypatch):
         "utils.logger": {"setup_logger": lambda *_: logger, "get_logger": lambda *_: logger},
         "models.task": {"TaskManager": lambda: types.SimpleNamespace(list_tasks=lambda: tasks)},
         "services.simulation_runner": {"SimulationRunner": runner, "RunnerStatus": types.SimpleNamespace()},
+        "services.report_agent": {"ReportManager": types.SimpleNamespace(fail_interrupted=lambda: [])},
         "api": {name: Blueprint(name, prefix) for name in ("graph_bp", "simulation_bp", "report_bp")},
     }
     for suffix, values in children.items():

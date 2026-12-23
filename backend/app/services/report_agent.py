@@ -19,10 +19,11 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import write_json_atomic, write_text_atomic
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
+from ..utils.simulation_scripts import failure_text
 from .zep_tools import (
     ZepToolsService, 
     SearchResult, 
@@ -452,6 +453,8 @@ class Report:
     created_at: str = ""
     completed_at: str = ""
     error: Optional[str] = None
+    # 这份报告写的是重新推演之前的内容
+    stale: bool = False
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -464,7 +467,8 @@ class Report:
             "markdown_content": self.markdown_content,
             "created_at": self.created_at,
             "completed_at": self.completed_at,
-            "error": self.error
+            "error": self.error,
+            "stale": self.stale
         }
 
 
@@ -1559,8 +1563,8 @@ class ReportAgent:
         # 检查强制收尾时 LLM 返回是否为 None
         if response is None:
             logger.error(t('report.sectionForceFailed', title=section.title))
-            final_answer = t('report.sectionGenFailedContent')
-        elif "Final Answer:" in response:
+            raise RuntimeError(t('report.sectionGenFailedContent', title=section.title))
+        if "Final Answer:" in response:
             final_answer = response.split("Final Answer:")[-1].strip()
         else:
             final_answer = response
@@ -1585,6 +1589,7 @@ class ReportAgent:
         生成完整报告（分章节实时输出）
         
         每个章节生成完成后立即保存到文件夹，不需要等待整个报告完成。
+        传入一份没写完的报告的 report_id 时，沿用它的大纲和写好的章节，只写剩下的。
         文件结构：
         reports/{report_id}/
             meta.json       - 报告元信息
@@ -1620,6 +1625,11 @@ class ReportAgent:
         
         # 已完成的章节标题列表（用于进度追踪）
         completed_section_titles = []
+        unfinished = ReportManager.get_report(report_id)
+        written = ReportManager.get_written_sections(report_id) if unfinished and unfinished.outline else []
+        if written:  # 一章都没写就重新规划：上次的大纲可能是规划失败时用的通用大纲
+            report.created_at = unfinished.created_at
+            report.outline = unfinished.outline
         
         try:
             # 初始化：创建报告文件夹并保存初始状态
@@ -1655,7 +1665,7 @@ class ReportAgent:
             if progress_callback:
                 progress_callback("planning", 0, t('progress.startPlanningOutline'))
             
-            outline = self.plan_outline(
+            outline = report.outline or self.plan_outline(
                 progress_callback=lambda stage, prog, msg: 
                     progress_callback(stage, prog // 5, msg) if progress_callback else None
             )
@@ -1699,25 +1709,29 @@ class ReportAgent:
                         t('progress.generatingSection', title=section.title, current=section_num, total=total_sections)
                     )
                 
-                # 生成主章节内容
-                section_content = self._generate_section_react(
-                    section=section,
-                    outline=outline,
-                    previous_sections=generated_sections,
-                    progress_callback=lambda stage, prog, msg:
-                        progress_callback(
-                            stage, 
-                            base_progress + int(prog * 0.7 / total_sections),
-                            msg
-                        ) if progress_callback else None,
-                    section_index=section_num
-                )
+                if i < len(written):
+                    section_content = written[i]
+                else:
+                    # 生成主章节内容
+                    section_content = self._generate_section_react(
+                        section=section,
+                        outline=outline,
+                        previous_sections=generated_sections,
+                        progress_callback=lambda stage, prog, msg:
+                            progress_callback(
+                                stage, 
+                                base_progress + int(prog * 0.7 / total_sections),
+                                msg
+                            ) if progress_callback else None,
+                        section_index=section_num
+                    )
                 
                 section.content = section_content
                 generated_sections.append(f"## {section.title}\n\n{section_content}")
 
                 # 保存章节
-                ReportManager.save_section(report_id, section_num, section)
+                if i >= len(written):
+                    ReportManager.save_section(report_id, section_num, section)
                 completed_section_titles.append(section.title)
 
                 # 记录章节完成日志
@@ -1787,7 +1801,7 @@ class ReportAgent:
         except Exception as e:
             logger.error(t('report.reportGenFailed', error=str(e)))
             report.status = ReportStatus.FAILED
-            report.error = str(e)
+            report.error = failure_text.explain(e)
             
             # 记录错误日志
             if self.report_logger:
@@ -1797,7 +1811,7 @@ class ReportAgent:
             try:
                 ReportManager.save_report(report)
                 ReportManager.update_progress(
-                    report_id, "failed", -1, t('progress.reportFailed', error=str(e)),
+                    report_id, "failed", -1, t('progress.reportFailed', error=report.error),
                     completed_sections=completed_section_titles
                 )
             except Exception:
@@ -2168,11 +2182,10 @@ class ReportManager:
         if cleaned_content:
             md_content += f"{cleaned_content}\n\n"
 
-        # 保存文件
+        # 保存文件。整写整换：写到一半断电的章节不能被当成写好了
         file_suffix = f"section_{section_index:02d}.md"
         file_path = os.path.join(cls._get_report_folder(report_id), file_suffix)
-        with open(file_path, 'w', encoding='utf-8') as f:
-            f.write(md_content)
+        write_text_atomic(file_path, md_content)
 
         logger.info(t('report.sectionFileSaved', reportId=report_id, fileSuffix=file_suffix))
         return file_path
@@ -2314,6 +2327,16 @@ class ReportManager:
                 })
 
         return sections
+
+    @classmethod
+    def get_written_sections(cls, report_id: str) -> List[str]:
+        """从第一章起连续写好的各章正文（不含章节标题），用来接着写。"""
+        contents = {section["section_index"]: section["content"]
+                    for section in cls.get_generated_sections(report_id)}
+        written = []
+        while len(written) + 1 in contents:
+            written.append(contents[len(written) + 1].partition("\n")[2].strip())
+        return written
     
     @classmethod
     def assemble_full_report(cls, report_id: str, outline: ReportOutline) -> str:
@@ -2540,56 +2563,53 @@ class ReportManager:
             markdown_content=markdown_content,
             created_at=data.get('created_at', ''),
             completed_at=data.get('completed_at', ''),
-            error=data.get('error')
+            error=data.get('error'),
+            stale=bool(data.get('stale'))
         )
     
     @classmethod
     def get_report_by_simulation(cls, simulation_id: str) -> Optional[Report]:
-        """根据模拟ID获取报告"""
-        cls._ensure_reports_dir()
-        
-        for item in os.listdir(cls.REPORTS_DIR):
-            item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
-            if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report and report.simulation_id == simulation_id:
-                    return report
-            # 兼容旧格式：JSON文件
-            elif item.endswith('.json'):
-                report_id = item[:-5]
-                report = cls.get_report(report_id)
-                if report and report.simulation_id == simulation_id:
-                    return report
-        
-        return None
+        """这场推演现在该看的那份报告：写完的优先，再看哪份新。重新推演之前的不算。"""
+        reports = [report for report in cls.list_reports(simulation_id, limit=None) if not report.stale]
+        return next((report for report in reports if report.status == ReportStatus.COMPLETED),
+                    reports[0] if reports else None)
     
     @classmethod
-    def list_reports(cls, simulation_id: Optional[str] = None, limit: int = 50) -> List[Report]:
-        """列出报告"""
+    def list_reports(cls, simulation_id: Optional[str] = None, limit: Optional[int] = 50) -> List[Report]:
+        """列出报告，新的在前"""
         cls._ensure_reports_dir()
         
-        reports = []
-        for item in os.listdir(cls.REPORTS_DIR):
-            item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
-            if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-            # 兼容旧格式：JSON文件
-            elif item.endswith('.json'):
-                report_id = item[:-5]
-                report = cls.get_report(report_id)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-        
-        # 按创建时间倒序
+        # 新格式是文件夹，旧格式是单个 JSON 文件；旧报告改过一次后两种都有
+        ids = {item if os.path.isdir(os.path.join(cls.REPORTS_DIR, item)) else item[:-5]
+               for item in os.listdir(cls.REPORTS_DIR)
+               if item.endswith('.json') or os.path.isdir(os.path.join(cls.REPORTS_DIR, item))}
+        reports = [report for report in map(cls.get_report, ids)
+                   if report and simulation_id in (None, report.simulation_id)]
         reports.sort(key=lambda r: r.created_at, reverse=True)
-        
         return reports[:limit]
+
+    @classmethod
+    def mark_stale(cls, simulation_id: str) -> int:
+        """重新推演之后，之前写的报告都算过期。返回这次标了几份。"""
+        reports = [report for report in cls.list_reports(simulation_id, limit=None) if not report.stale]
+        for report in reports:
+            report.stale = True
+            cls.save_report(report)
+        return len(reports)
+
+    @classmethod
+    def fail_interrupted(cls) -> List[str]:
+        """引擎启动时调用：上次没写完的报告不会自己继续，改成失败才能重新生成。"""
+        interrupted = [report for report in cls.list_reports(limit=None)
+                       if report.status not in (ReportStatus.COMPLETED, ReportStatus.FAILED)]
+        for report in interrupted:
+            report.status = ReportStatus.FAILED
+            report.error = "服务重启时报告还没写完。重新生成会从写好的章节接着写。"
+            cls.save_report(report)
+            progress = cls.get_progress(report.report_id) or {}
+            cls.update_progress(report.report_id, "failed", -1, report.error,
+                                completed_sections=progress.get("completed_sections"))
+        return [report.report_id for report in interrupted]
     
     @classmethod
     def delete_report(cls, report_id: str) -> bool:

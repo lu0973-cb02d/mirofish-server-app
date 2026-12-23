@@ -65,14 +65,16 @@ def test_closing_the_environment_stops_interviews(pipeline, ready):
     assert response.get_json()["success"] is False
 
 
-def test_a_crashing_simulation_is_reported_as_failed(pipeline, ready, monkeypatch):
+def test_a_crashing_simulation_keeps_its_rounds_and_says_so(pipeline, ready, monkeypatch):
     monkeypatch.setenv("STUB_CRASH_AT_ROUND", "1")
 
     pipeline.start(ready["simulation_id"], max_rounds=5)
 
-    status = pipeline.wait_run(ready["simulation_id"], until=lambda s: s["runner_status"] in {"failed", "completed"})
-    assert status["runner_status"] == "failed", status
-    assert status["error"]
+    status = pipeline.wait_run(ready["simulation_id"],
+                               until=lambda s: s["runner_status"] in {"failed", "stopped", "completed"})
+    assert status["runner_status"] == "stopped", status
+    assert "退出码 3" in status["error"] and status["current_round"] == 1
+    assert pipeline.get(f"/api/simulation/{ready['simulation_id']}")["error"] == status["error"]
 
 
 def test_stopping_a_running_simulation(pipeline, ready, monkeypatch):

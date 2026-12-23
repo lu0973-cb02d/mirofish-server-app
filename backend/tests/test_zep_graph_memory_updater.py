@@ -1,237 +1,360 @@
-from types import SimpleNamespace
+"""Writing a run's actions into its graph: nothing lost silently, nothing stored twice."""
+
+import json
 import threading
-from queue import Queue
+import time
+from types import SimpleNamespace
 
+import httpx
 import pytest
+from zep_cloud.core.api_error import ApiError
 
-from app.services import zep_graph_memory_updater as updater_module
+from app.services import zep_graph_memory_updater as module
 from app.services.zep_graph_memory_updater import (
     AgentActivity,
+    GraphWrites,
     ZepGraphMemoryManager,
     ZepGraphMemoryUpdater,
+    count_missing,
 )
 
-
-def _activity(index=1, content="hello"):
-    return AgentActivity(
-        platform="twitter",
-        agent_id=index,
-        agent_name=f"Agent {index}",
-        action_type="CREATE_POST",
-        action_args={"content": content},
-        round_num=index,
-        timestamp="2026-07-22T12:00:00+08:00",
-    )
+TIMEOUT = httpx.ReadTimeout("no answer")
+FULL = ApiError(status_code=429, headers={"Retry-After": "0"}, body="rate limited")
 
 
-def _client(add):
-    return SimpleNamespace(
-        graph=SimpleNamespace(
-            add=add,
-            episode=SimpleNamespace(
-                get=lambda **_kwargs: SimpleNamespace(processed=True)
-            ),
-        )
-    )
+class Graph:
+    """The few calls the updater makes. ``answers`` scripts graph.add: None stores the
+    batch, an exception is raised, and ``("stored", error)`` stores it and raises anyway."""
+
+    def __init__(self):
+        self.episodes, self.answers, self.deleted, self.sent = [], [], [], []
+        self.digested = True
+        self.lookup_fails = None
+        self.delete_fails = {}
+        self.episode = SimpleNamespace(get=self._get, get_by_graph_id=self._latest, delete=self._delete)
+
+    def add(self, *, data, metadata, **details):
+        self.sent.append({"data": data, "metadata": metadata, **details})
+        answer = self.answers.pop(0) if self.answers else None
+        stored, error = answer if isinstance(answer, tuple) else (None if answer else "stored", answer)
+        if stored:
+            self.episodes.append(SimpleNamespace(uuid_=f"e{len(self.sent)}", content=data, metadata=metadata))
+        if error:
+            raise error
+        return self.episodes[-1]
+
+    def _get(self, uuid_):
+        return SimpleNamespace(processed=self.digested)
+
+    def _latest(self, graph_id, lastn=None):
+        if self.lookup_fails:
+            raise self.lookup_fails
+        return SimpleNamespace(episodes=self.episodes[-lastn:])
+
+    def _delete(self, uuid_):
+        if uuid_ in self.delete_fails:
+            raise self.delete_fails[uuid_]
+        self.deleted.append(uuid_)
+        self.episodes = [episode for episode in self.episodes if episode.uuid_ != uuid_]
+
+    @property
+    def texts(self):
+        return [episode.content for episode in self.episodes]
 
 
-def _updater(monkeypatch, add, simulation_id="sim-1"):
-    client = _client(add)
-    monkeypatch.setattr(updater_module, "get_zep_client", lambda _key: client)
-    updater = ZepGraphMemoryUpdater(
-        "graph-1",
-        api_key="test-key",
-        simulation_id=simulation_id,
-    )
-    updater.SEND_INTERVAL = 0
-    return updater
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    """A run whose actions go into the log and to the updater, the way the runner does it."""
+    graph = Graph()
+    monkeypatch.setattr(module, "get_zep_client", lambda: SimpleNamespace(graph=graph))
+    for name, value in (("SEND_INTERVAL", 0), ("LOOKUP_DELAY", 0), ("REFUSED_WAITS", (0.01,))):
+        monkeypatch.setattr(ZepGraphMemoryUpdater, name, value)
+    updaters = []
+
+    def updater(**options):
+        updaters.append(ZepGraphMemoryUpdater("sim-1", "graph-1", str(tmp_path), **options))
+        return updaters[-1]
+
+    def act(target, *numbers, platform="twitter", **fields):
+        (tmp_path / platform).mkdir(exist_ok=True)
+        for number in numbers:
+            record = {"round": number, "agent_id": number, "agent_name": f"角色{number}", "success": True,
+                      "action_type": "CREATE_POST", "action_args": {"content": f"第{number}条"},
+                      "timestamp": "2026-07-22T12:00:00+08:00", **fields}
+            with open(tmp_path / platform / "actions.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps(record, ensure_ascii=False) + "\n")
+            if target is not None:
+                target.add(record, platform)
+
+    yield SimpleNamespace(graph=graph, updater=updater, act=act, directory=str(tmp_path),
+                          writes=lambda: GraphWrites.load(str(tmp_path)))
+    for item in updaters:
+        item.hurry()
 
 
-def test_stop_drains_an_immediately_queued_tail_activity(monkeypatch):
-    writes = []
-    updater = _updater(
-        monkeypatch,
-        lambda **kwargs: writes.append(kwargs) or SimpleNamespace(uuid_="episode-1"),
-    )
+def _finish(updater):
+    started = time.monotonic()
+    result = updater.stop()
+    assert time.monotonic() - started < 10
+    return result
 
+
+def test_the_last_few_actions_are_sent_when_the_run_ends(run):
+    updater = run.updater()
     updater.start()
-    updater.add_activity(_activity())
-    updater.stop()
+    run.act(updater, 1, 2, 3, 4, 5, 6)
+    run.act(updater, 7, platform="reddit")
 
-    assert len(writes) == 1
-    assert updater.get_stats()["items_sent"] == 1
-    assert updater.get_stats()["queue_size"] == 0
+    result = _finish(updater)
+
+    assert result == module.GraphResult() and result.notice() == ""
+    assert "\n".join(run.graph.texts).count("第") == 7
+    assert {item["metadata"]["platform"] for item in run.graph.sent} == {"twitter", "reddit"}
+    assert run.writes().handled == {"twitter": 6, "reddit": 1} and run.writes().missing == []
+    assert run.writes().episodes == [episode.uuid_ for episode in run.graph.episodes]
 
 
-def test_network_write_happens_outside_the_buffer_lock(monkeypatch):
-    lock_was_available = []
-    updater = None
-
-    def add(**_kwargs):
-        acquired = updater._buffer_lock.acquire(blocking=False)
-        lock_was_available.append(acquired)
-        if acquired:
-            updater._buffer_lock.release()
-        return SimpleNamespace(uuid_="episode-1")
-
-    updater = _updater(monkeypatch, add)
+def test_a_slow_write_does_not_hold_up_the_run(run):
+    release = threading.Event()
+    add = run.graph.add
+    run.graph.add = lambda **kwargs: release.wait(5) and add(**kwargs)
+    updater = run.updater()
     updater.start()
-    for index in range(updater.BATCH_SIZE):
-        updater.add_activity(_activity(index))
-    updater.stop()
-
-    assert lock_was_available == [True]
-
-
-def test_activity_episode_has_provenance_time_and_a_safe_size(monkeypatch):
-    writes = []
-    updater = _updater(
-        monkeypatch,
-        lambda **kwargs: writes.append(kwargs) or SimpleNamespace(uuid_="episode-1"),
-        simulation_id="sim-provenance",
-    )
-
-    updater._send_batch_activities(
-        [_activity(content="x" * 20_000)],
-        "twitter",
-    )
-
-    assert len(writes) == 1
-    write = writes[0]
-    assert len(write["data"]) <= updater.MAX_EPISODE_CHARS
-    assert write["created_at"] == "2026-07-22T12:00:00+08:00"
-    assert write["source_description"] == "MiroFish simulation activity batch"
-    assert write["metadata"]["simulation_id"] == "sim-provenance"
-    assert write["metadata"]["platform"] == "twitter"
-    assert write["metadata"]["activity_count"] == 1
+    run.act(updater, *range(5))
+    started = time.monotonic()
+    run.act(updater, *range(5, 60))
+    assert time.monotonic() - started < 1
+    release.set()
+    assert _finish(updater).missing == 0
+    # What piled up in the meantime went out in larger batches.
+    assert max(item["metadata"]["activity_count"] for item in run.graph.sent) == updater.CATCH_UP_SIZE
 
 
-def test_failed_non_idempotent_write_is_reported_by_stop(monkeypatch):
-    def add(**_kwargs):
-        raise RuntimeError("write failed")
-
-    updater = _updater(monkeypatch, add)
+def test_an_episode_says_where_it_comes_from_and_stays_below_the_size_limit(run):
+    updater = run.updater()
     updater.start()
-    updater.add_activity(_activity())
+    run.act(updater, 1, action_args={"content": "长" * 20_000})
+    run.act(updater, 2, action_args={"content": "短"})
+    _finish(updater)
 
-    with pytest.raises(RuntimeError, match="ingestion is incomplete"):
-        updater.stop()
-
-    assert updater.get_stats()["failed_count"] == 1
-
-
-def test_failed_simulation_action_is_not_ingested(monkeypatch):
-    updater = _updater(
-        monkeypatch,
-        lambda **_kwargs: SimpleNamespace(uuid_="unused"),
-    )
-
-    updater.add_activity_from_dict(
-        {
-            "agent_id": 1,
-            "agent_name": "Agent",
-            "action_type": "CREATE_POST",
-            "action_args": {"content": "not actually posted"},
-            "success": False,
-        },
-        "twitter",
-    )
-
-    assert updater.get_stats()["queue_size"] == 0
-    assert updater.get_stats()["skipped_count"] == 1
+    assert [len(item["data"]) <= updater.MAX_EPISODE_CHARS for item in run.graph.sent] == [True, True]
+    assert run.graph.sent[0]["data"].endswith("[truncated by MiroFish]")
+    first = run.graph.sent[0]
+    assert first["created_at"] == "2026-07-22T12:00:00+08:00"
+    assert first["source_description"] == "MiroFish simulation activity batch"
+    assert first["metadata"] == {"source": "mirofish_simulation", "simulation_id": "sim-1", "platform": "twitter",
+                                 "activity_count": 1, "first_round": 1, "last_round": 1, "agent_ids": "1",
+                                 "action_types": "CREATE_POST"}
 
 
-def test_stop_cannot_finish_between_acceptance_check_and_enqueue(monkeypatch):
-    writes = []
-    updater = _updater(
-        monkeypatch,
-        lambda **kwargs: writes.append(kwargs) or SimpleNamespace(uuid_="episode-1"),
-    )
-
-    put_entered = threading.Event()
-    allow_put = threading.Event()
-
-    class BlockingQueue(Queue):
-        def put(self, item, block=True, timeout=None):
-            put_entered.set()
-            assert allow_put.wait(timeout=2)
-            return super().put(item, block=block, timeout=timeout)
-
-    updater._activity_queue = BlockingQueue()
+def test_what_did_not_happen_is_not_written(run):
+    updater = run.updater()
     updater.start()
-    producer = threading.Thread(target=updater.add_activity, args=(_activity(),))
-    producer.start()
-    assert put_entered.wait(timeout=1)
-
-    stopper = threading.Thread(target=updater.stop)
-    stopper.start()
-    stopper.join(timeout=0.1)
-    assert stopper.is_alive()
-
-    allow_put.set()
-    producer.join(timeout=2)
-    stopper.join(timeout=2)
-
-    assert not producer.is_alive()
-    assert not stopper.is_alive()
-    assert len(writes) == 1
+    run.act(updater, 1, success=False)
+    run.act(updater, 2, action_type="DO_NOTHING")
+    run.act(updater, 3, event_type="round_end")
+    assert _finish(updater).missing == 0
+    assert run.graph.sent == []
 
 
-def test_pending_episode_wait_has_a_deadline(monkeypatch):
-    updater = _updater(
-        monkeypatch,
-        lambda **_kwargs: SimpleNamespace(uuid_="episode-1"),
-    )
-    updater._pending_episode_uuids = ["episode-1"]
-    updater.client.graph.episode.get = lambda **_kwargs: SimpleNamespace(
-        processed=False
-    )
-    timestamps = iter([0.0, 2.0])
-    monkeypatch.setattr(updater_module, "ZEP_INGESTION_WAIT_TIMEOUT_SECONDS", 1)
-    monkeypatch.setattr(updater_module.time, "time", lambda: next(timestamps))
-    monkeypatch.setattr(updater_module.time, "sleep", lambda _seconds: None)
-
-    with pytest.raises(TimeoutError, match="pending"):
-        updater._wait_for_pending_episodes()
+@pytest.mark.parametrize("refusal", [FULL, httpx.ConnectError("refused")])
+def test_a_refused_batch_waits_and_goes_out_again(run, refusal):
+    run.graph.answers = [refusal, refusal]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(5))
+    assert _finish(updater).missing == 0
+    assert len(run.graph.sent) == 3 and len(run.graph.episodes) == 1
 
 
-def test_explicit_graph_destruction_can_discard_a_stopped_failed_updater():
-    updater = SimpleNamespace(
-        graph_id="graph-1",
-        _running=False,
-        _worker_thread=SimpleNamespace(is_alive=lambda: False),
-    )
-    ZepGraphMemoryManager._updaters["sim-failed"] = updater
-    try:
-        assert ZepGraphMemoryManager.discard_inactive_updater("sim-failed") is True
-        assert "sim-failed" not in ZepGraphMemoryManager._updaters
-    finally:
-        ZepGraphMemoryManager._updaters.pop("sim-failed", None)
+def test_a_batch_zep_turns_down_is_counted_and_the_rest_goes_on(run):
+    run.graph.answers = [ApiError(status_code=403, body="no access")]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(10))
+    result = _finish(updater)
+    assert (result.missing, len(run.graph.episodes)) == (5, 1)
+    assert "有 5 条动作没写进图谱（Zep 密钥失效或没有权限）" in result.notice()
+    assert count_missing(run.directory) == 5
 
 
-def test_flush_deadline_keeps_unattempted_platform_for_a_safe_retry(monkeypatch):
-    now = [0.0]
-    writes = []
+def test_no_answer_but_stored_is_found_and_not_sent_twice(run):
+    run.graph.answers = [("stored", TIMEOUT)]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(5))
+    assert _finish(updater).missing == 0
+    assert len(run.graph.sent) == 1 and run.writes().episodes == ["e1"]
 
-    def add(**kwargs):
-        writes.append(kwargs)
-        now[0] = 2.0
-        return SimpleNamespace(uuid_=f"episode-{len(writes)}")
 
-    updater = _updater(monkeypatch, add)
-    updater._platform_buffers["twitter"] = [_activity(1)]
-    reddit_activity = _activity(2)
-    reddit_activity.platform = "reddit"
-    updater._platform_buffers["reddit"] = [reddit_activity]
-    monkeypatch.setattr(updater_module.time, "time", lambda: now[0])
+@pytest.mark.parametrize("error", [TIMEOUT, ApiError(status_code=503, body="oops")])
+def test_no_answer_and_not_found_is_left_to_the_user(run, error):
+    run.graph.answers = [error]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(5))
+    assert _finish(updater).missing == 5
+    assert len(run.graph.sent) == 1  # sending it again on our own might store it twice
+    assert run.writes().missing[0]["unsure"] is True
 
-    with pytest.raises(TimeoutError, match="deadline"):
-        updater._flush_remaining(deadline=1.0)
 
-    assert updater._platform_buffers["twitter"] == []
-    assert updater._platform_buffers["reddit"] == [reddit_activity]
+def test_hurry_ends_the_wait_for_a_service_that_keeps_refusing(run, monkeypatch):
+    monkeypatch.setattr(ZepGraphMemoryUpdater, "REFUSED_WAITS", (60,))
+    run.graph.answers = [ApiError(status_code=429, headers={}, body="")] * 50
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(7))
+    stopping = threading.Thread(target=updater.stop)
+    stopping.start()
+    stopping.join(0.5)
+    assert stopping.is_alive()
+    updater.hurry()
+    stopping.join(5)
+    assert not stopping.is_alive()
+    assert count_missing(run.directory) == 7
+    assert [item["unsure"] for item in run.writes().missing] == [False]
 
-    now[0] = 0.0
-    updater._flush_remaining(deadline=1.0)
-    assert updater._platform_buffers["reddit"] == []
-    assert len(writes) == 2
+
+def test_actions_after_the_end_are_missing_not_lost(run):
+    updater = run.updater()
+    updater.start()
+    _finish(updater)
+    run.act(updater, 1, 2)
+    assert run.graph.sent == [] and count_missing(run.directory) == 2
+
+
+def test_a_retry_sends_only_what_is_not_there(run):
+    refused, unsure = ApiError(status_code=403, body=""), TIMEOUT
+    run.graph.answers = [None, refused, unsure]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(15))
+    assert _finish(updater).missing == 10
+    # The third batch did arrive, later than we looked.
+    late = run.graph.sent[2]
+    run.graph.episodes.append(SimpleNamespace(uuid_="late", content=late["data"], metadata=late["metadata"]))
+    run.act(None, 15, 16)  # logged after the engine had gone
+
+    again = run.updater(resume=True)
+    again.start()
+    assert _finish(again).missing == 0
+
+    text = "\n".join(run.graph.texts)
+    assert [text.count(f"第{number}条") for number in range(17)] == [1] * 17
+    assert set(run.writes().episodes) == {episode.uuid_ for episode in run.graph.episodes}
+
+
+def test_a_retry_leaves_unclear_batches_alone_while_zep_cannot_be_asked(run):
+    run.graph.answers = [TIMEOUT]
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(5))
+    _finish(updater)
+    run.graph.lookup_fails = ApiError(status_code=401, body="")
+    again = run.updater(resume=True)
+    again.start()
+    assert _finish(again).missing == 5
+    assert len(run.graph.sent) == 1
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_an_engine_that_died_while_sending_does_not_send_the_batch_twice(run):
+    updater = run.updater()
+    updater.start()
+    seen = []
+    add = run.graph.add
+
+    def add_and_die(**kwargs):
+        add(**kwargs)
+        seen.append(run.writes())  # what is on disk at that moment
+        raise SystemExit
+
+    run.graph.add = add_and_die
+    run.act(updater, *range(5))
+    updater._thread.join(5)
+    assert seen[0].missing[0]["unsure"] is True and seen[0].handled == {"twitter": 5}
+    run.graph.add = add
+
+    again = run.updater(resume=True)
+    again.start()
+    assert _finish(again).missing == 0
+    assert len(run.graph.episodes) == 1
+
+
+def test_a_new_run_takes_the_previous_one_out_of_the_graph_first(run):
+    first = run.updater()
+    first.start()
+    run.act(first, *range(10))
+    _finish(first)
+    run.graph.episodes.append(SimpleNamespace(uuid_="document", content="原始资料", metadata={}))
+    run.graph.delete_fails = {"e1": ApiError(status_code=404, body="")}  # someone removed it already
+
+    second = run.updater(clean_up=True, replaces=run.writes())
+    second.start()
+    run.act(second, 100, 101)
+    result = _finish(second)
+
+    assert run.graph.deleted == ["e2"] and not result.stale
+    assert "document" in {episode.uuid_ for episode in run.graph.episodes}
+
+
+def test_leftovers_of_the_previous_run_are_reported_and_tried_again_next_time(run):
+    old = GraphWrites(run.directory, "graph-1")
+    old.episodes = ["a", "b"]
+    run.graph.delete_fails = {"a": ApiError(status_code=403, body="")}
+    second = run.updater(clean_up=True, replaces=old)
+    second.start()
+    result = _finish(second)
+    assert "上一次推演写进图谱的动作没有清干净" in result.notice()
+    assert run.graph.deleted == ["b"] and run.writes().stale == ["a"]
+
+    run.graph.delete_fails = {}
+    third = run.updater(clean_up=True, replaces=run.writes())
+    third.start()
+    assert not _finish(third).stale
+    assert run.graph.deleted == ["b", "a"]
+
+
+def test_runs_from_older_versions_are_recognised_by_their_label(run):
+    label = {"source": "mirofish_simulation", "simulation_id": "sim-1"}
+    run.graph.episodes = [
+        SimpleNamespace(uuid_="old", content="旧动作", metadata=label),
+        SimpleNamespace(uuid_="other", content="别的推演", metadata={**label, "simulation_id": "sim-2"}),
+        SimpleNamespace(uuid_="document", content="资料", metadata=None)]
+    updater = run.updater(clean_up=True)
+    updater.start()
+    _finish(updater)
+    assert run.graph.deleted == ["old"]
+
+
+def test_waiting_for_zep_to_digest_has_an_end_and_says_so(run, monkeypatch):
+    monkeypatch.setattr(module, "ZEP_INGESTION_WAIT_TIMEOUT_SECONDS", 0)
+    run.graph.digested = False
+    updater = run.updater()
+    updater.start()
+    run.act(updater, *range(5))
+    result = _finish(updater)
+    assert result.missing == 0 and "Zep 还没处理完" in result.notice()
+
+
+def test_the_graph_is_in_use_until_the_updater_is_done(run, monkeypatch):
+    monkeypatch.setattr(ZepGraphMemoryManager, "_updaters", {})
+    updater = ZepGraphMemoryManager.create_updater("sim-1", "graph-1", run.directory)
+    assert ZepGraphMemoryManager.get_simulation_ids_for_graph("graph-1") == ["sim-1"]
+    with pytest.raises(RuntimeError):
+        ZepGraphMemoryManager.create_updater("sim-1", "graph-1", run.directory)
+    run.act(updater, 1)
+    assert ZepGraphMemoryManager.stop_updater("sim-1").missing == 0
+    assert ZepGraphMemoryManager.get_simulation_ids() == []
+    assert ZepGraphMemoryManager.stop_updater("sim-1") == module.GraphResult()
+
+
+def test_a_run_that_never_wrote_to_a_graph_misses_nothing(run):
+    run.act(None, 1, 2, 3)
+    assert count_missing(run.directory) == 0
+
+
+def test_agent_names_and_content_reach_the_episode_text():
+    activity = AgentActivity.from_record({"round": 1, "agent_id": 3, "agent_name": "林岚", "action_type": "CREATE_POST",
+                                          "action_args": {"content": "我不同意"}, "timestamp": "2026-01-01T00:00:00"}, "reddit")
+    assert "林岚" in activity.to_episode_text() and "我不同意" in activity.to_episode_text()
