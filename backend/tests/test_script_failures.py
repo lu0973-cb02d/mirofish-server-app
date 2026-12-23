@@ -115,10 +115,14 @@ def test_router_without_sources():
     assert classify(code(503, "没有可用的模型来源")).kind == "sources"
 
 
-@pytest.mark.parametrize("error", ["KeyError: 'x'", code(400, "bad request"), "资料里没有这个人"])
-def test_explain_keeps_the_original_when_there_is_no_known_cause(error):
-    assert explain(error).endswith(error)
-    assert code(401, "no") not in explain(code(401, "no"))
+@pytest.mark.parametrize("error, said", [
+    ("KeyError: 'x'", "KeyError: 'x'"),
+    ("资料里没有这个人", "资料里没有这个人"),
+    (code(400, "bad request"), "模型服务拒绝了请求：bad request"),  # without the client's wrapping
+])
+def test_explain_passes_the_words_on_when_there_is_no_known_cause(error, said):
+    assert explain(error) == said
+    assert "no" not in explain(code(401, "no"))
 
 
 @pytest.mark.parametrize("exit_code", [-9, 137])
