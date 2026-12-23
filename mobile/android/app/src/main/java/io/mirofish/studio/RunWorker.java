@@ -47,7 +47,7 @@ public class RunWorker extends Worker {
         store(context).edit().clear().commit();
     }
 
-    /** 查询期间用户可能又点了提醒或退出了登录，记录变了就不动它。 */
+    /** 期间用户可能又点了提醒或退出了登录，记录变了就不动它。 */
     private static synchronized void apply(Context context, String id, String before, Watches.Review review) {
         if (!before.equals(store(context).getString(id, null))) return;
         if (review.text != null) show(context, id, review.name, review.text);
@@ -83,8 +83,10 @@ public class RunWorker extends Worker {
         SharedPreferences prefs = context.getSharedPreferences("CapacitorStorage", 0);
         String server = prefs.getString("server", "");
         String token = prefs.getString("session", "");
+        // 查询前先取好清单：查询期间新点的提醒不能拿这次的旧状态去判断，留给下一次
+        Map<String, String> watches = watches(context);
         // 登录失效就停下。重新登录后，离开 App 时会接着排
-        if (watches(context).isEmpty() || token.isEmpty() || !server.startsWith("https://")) return Result.success();
+        if (watches.isEmpty() || token.isEmpty() || !server.startsWith("https://")) return Result.success();
         HttpsURLConnection conn = null;
         try {
             conn = (HttpsURLConnection) new URL(server + "/studio-api/records").openConnection();
@@ -102,7 +104,7 @@ public class RunWorker extends Worker {
                     while ((line = r.readLine()) != null) text.append(line);
                 }
                 JSONArray projects = new JSONObject(text.toString()).getJSONObject("data").getJSONArray("projects");
-                for (Map.Entry<String, String> watch : watches(context).entrySet())
+                for (Map.Entry<String, String> watch : watches.entrySet())
                     apply(context, watch.getKey(), watch.getValue(),
                         Watches.review(watch.getKey(), watch.getValue(), server, projects, System.currentTimeMillis()));
             }
