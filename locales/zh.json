@@ -565,6 +565,7 @@
     "loadReportLogFailed": "加载报告日志失败: {error}",
     "loadedProfiles": "加载了 {count} 个模拟个体",
     "loadProfilesFailed": "加载模拟个体失败: {error}",
+    "loadChatsFailed": "读取对话记录失败: {error}",
     "interactionViewInit": "InteractionView 初始化",
     "reportViewInit": "ReportView 初始化",
     "getReportInfoFailed": "获取报告信息失败: {error}",

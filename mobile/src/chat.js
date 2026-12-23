@@ -28,8 +28,6 @@ export function merge(local, remote) {
   const out = {}
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote || {}).map(k => k.replace(/^agent-/, ''))])) {
     const theirs = remote?.[threadName(key)]
-    // 服务器不认识问卷这一组时，保留本机的
-    if (!theirs && key === 'survey') { out[key] = local[key]; continue }
     const ids = new Set((theirs || []).map(m => m.id))
     const mine = (local[key] || []).filter(m => (m.pending || m.local) && !ids.has(m.id))
     out[key] = [...(theirs || []), ...mine].sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')))

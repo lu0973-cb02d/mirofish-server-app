@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm, canRerun, lastSettings } from './src/run.js'
+import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm, canRerun, lastSettings, roundTime } from './src/run.js'
 
 test('status text', () => {
   assert.deepEqual(platformsOf({ platform: 'reddit' }), ['reddit'])
@@ -11,6 +11,13 @@ test('status text', () => {
   assert.equal(endSuffix({ runner_status: 'stopped', error: null }), ' · 手动停止')
   assert.equal(endSuffix({ runner_status: 'stopped', error: '重启打断' }), ' · 提前结束')
   assert.equal(endSuffix({ runner_status: 'completed' }), '')
+})
+
+test('round time starts from the hour the run started at', () => {
+  const run = { total_simulation_hours: 48, total_rounds: 48, start_hour: 8 }
+  assert.deepEqual([0, 1, 2, 17, 41].map(r => roundTime(run, r)), ['第 1 天 08:00', '第 1 天 08:00', '第 1 天 09:00', '第 2 天 00:00', '第 3 天 00:00'])
+  assert.equal(roundTime({ total_simulation_hours: 24, total_rounds: 48, start_hour: 0 }, 4), '第 1 天 01:00')
+  assert.equal(roundTime(null, 3), '第 1 天 02:00')   // 旧服务端：从 0 点开始，每轮 1 小时
 })
 
 test('estimate and limit', () => {

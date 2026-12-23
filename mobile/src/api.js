@@ -61,7 +61,9 @@ export async function request(path, { method = 'GET', body, form, params, timeou
     session.token = ''; clearCache(true); await saveSession(); onAuthLost()
   }
   if (!res.ok || data?.success === false) {
-    throw new ApiError(data?.error || data?.message || `请求失败（HTTP ${res.status}）`, res.status, data?.code || '', data?.data)
+    const error = new ApiError(data?.error || data?.message || `请求失败（HTTP ${res.status}）`, res.status, data?.code || '', data?.data)
+    error.pending = data?.pending === true   // 请求已接受，事情还在做，不算失败
+    throw error
   }
   return data && 'data' in data ? data.data : data
 }

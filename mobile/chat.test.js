@@ -17,11 +17,12 @@ test('server wins, unsent messages survive', () => {
   const sent = { ...local.report[0] }
   delete sent.pending
   const stale = { id: 'gone', role: 'user', content: '别处已清空' }
-  const out = merge({ report: [...local.report, stale], survey: [message('user', '问卷')] }, { report: [sent], 'agent-5': [{ id: 'x', role: 'user', content: '别的设备' }] })
+  const survey = [{ id: 'seen', role: 'user', content: '别处已清空的问卷' }, message('user', '问卷')]
+  const out = merge({ report: [...local.report, stale], survey }, { report: [sent], 'agent-5': [{ id: 'x', role: 'user', content: '别的设备' }] })
   assert.deepEqual(out.report.map(m => m.content), ['问', '答', '超时'])
   assert.equal(out.report[0].pending, undefined)
   assert.equal(out[5][0].content, '别的设备')
-  assert.equal(out.survey.length, 1)
+  assert.deepEqual(out.survey.map(m => m.content), ['问卷'])
 })
 
 test('upload only unsent, without local fields', () => {

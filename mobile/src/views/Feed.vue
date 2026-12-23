@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { get, post } from '../api.js'
 import { toast, confirmSheet, tick } from '../ui.js'
 import { ACTION_LABEL, initial } from '../flow.js'
-import { PLATFORM_NAME, platformsOf, noticeLines } from '../run.js'
+import { PLATFORM_NAME, platformsOf, noticeLines, roundTime } from '../run.js'
 import Seg from '../components/Seg.vue'
 import { readCache, writeCache } from '../cache.js'
 
@@ -48,10 +48,6 @@ const groups = computed(() => {
   for (const a of list) { const k = a.round_num ?? 0; if (!map.has(k)) map.set(k, []); map.get(k).push(a) }
   return [...map.entries()].slice(0, 30)
 })
-const roundTime = r => {
-  const m = r * (run.value?.total_simulation_hours && run.value?.total_rounds ? run.value.total_simulation_hours * 60 / run.value.total_rounds : 60)
-  return `第 ${Math.floor(m / 1440) + 1} 天 ${String(Math.floor(m % 1440 / 60)).padStart(2, '0')}:00`
-}
 const left = computed(() => {
   const r = run.value; if (!r?.started_at || !r.current_round) return ''
   const per = (Date.now() - new Date(r.started_at)) / r.current_round
@@ -62,7 +58,8 @@ async function stop() {
   if (!(await confirmSheet({ title: '停止这次推演？', body: `已经跑完的 ${run.value?.current_round || 0} 轮会保留，可以直接生成报告。\n停止后不能接着跑，已经花掉的模型费用不会退回。`, ok: '停止推演', cancel: '继续推演', danger: true }))) return
   busy.value = true
   try { await post('/api/simulation/stop', { simulation_id: sid }); tick('heavy'); toast('已停止'); clearTimeout(timer); load() }
-  catch (e) { toast(e.message, 'bad') } finally { busy.value = false }
+  catch (e) { toast(e.message, e.pending ? 'ok' : 'bad'); if (e.pending) { clearTimeout(timer); load() } }
+  finally { busy.value = false }
 }
 </script>
 

@@ -60,7 +60,10 @@ onUnmounted(() => clearTimeout(timer))
 
 async function act(name, fn) {
   busy.value = name
-  try { await fn(); tick(); emit('changed') } catch (e) { toast(e.message, 'bad') } finally { busy.value = '' }
+  try { await fn(); tick(); emit('changed') } catch (e) {
+    toast(e.message, e.pending ? 'ok' : 'bad')
+    if (e.pending) emit('changed')
+  } finally { busy.value = '' }
 }
 
 async function start() {

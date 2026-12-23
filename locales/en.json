@@ -565,6 +565,7 @@
     "loadReportLogFailed": "Failed to load report logs: {error}",
     "loadedProfiles": "Loaded {count} simulated individuals",
     "loadProfilesFailed": "Failed to load simulated individuals: {error}",
+    "loadChatsFailed": "Failed to load the conversations: {error}",
     "interactionViewInit": "InteractionView initialized",
     "reportViewInit": "ReportView initialized",
     "getReportInfoFailed": "Failed to get report info: {error}",

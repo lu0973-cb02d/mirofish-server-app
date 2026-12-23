@@ -20,6 +20,13 @@ export const lastSettings = (run, total) => ({
   autoReport: run?.auto_report !== false
 })
 
+// 第几轮是第几天几点；第 0 轮是开场帖。旧服务端没有 start_hour，那时的推演都从 0 点开始
+export function roundTime(run, round) {
+  const perRound = run?.total_simulation_hours && run?.total_rounds ? run.total_simulation_hours * 60 / run.total_rounds : 60
+  const minutes = (run?.start_hour || 0) * 60 + Math.max(0, round - 1) * perRound
+  return `第 ${Math.floor(minutes / 1440) + 1} 天 ${String(Math.floor(minutes % 1440 / 60)).padStart(2, '0')}:00`
+}
+
 export const noticeLines = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean)
 
 export function endSuffix(run) {

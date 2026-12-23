@@ -515,9 +515,10 @@ function formatLatency(value) { return Number(value) >= 1000 ? `${(Number(value)
 function projectStatus(project) {
   const run = records.simulations.find(item => item.simulation_id === project.simulation_id)
   if (!project.report_status && run?.status === 'stopped' && run.error) return '提前结束'
+  if (['pending', 'planning', 'generating'].includes(project.report_status)) return '生成报告中'
   return recordStatus(project.report_status || project.simulation_status || project.status)
 }
-function recordStatus(value) { return ({ created: '已创建', pending: '等待开始', init: '已创建', initialized: '已创建', uploaded: '材料已上传', ontology_generated: '本体已生成', graph_building: '构建图谱中', graph_completed: '图谱已就绪', preparing: '准备中', ready: '已就绪', running: '推演中', stopping: '正在整理图谱', completed: '已完成', stopped: '已停止', failed: '需要处理', error: '需要处理', reporting: '生成报告中', report_completed: '报告已生成' })[value] || value || '已保存' }
+function recordStatus(value) { return ({ created: '已创建', pending: '等待开始', init: '已创建', initialized: '已创建', uploaded: '材料已上传', ontology_generated: '本体已生成', graph_building: '构建图谱中', graph_completed: '图谱已就绪', preparing: '准备中', ready: '已就绪', starting: '推演中', running: '推演中', paused: '推演中', stopping: '正在整理图谱', completed: '已完成', stopped: '已停止', failed: '需要处理', error: '需要处理', reporting: '生成报告中', report_completed: '报告已生成' })[value] || value || '已保存' }
 
 onMounted(async () => { await refreshAll(); if (!disposed) pollTimer = window.setTimeout(poll, 5000) })
 onBeforeUnmount(() => { disposed = true; lifetime.abort(); window.clearTimeout(pollTimer); window.clearTimeout(noticeTimer); modelForm.key = ''; zepForm.key = '' })
