@@ -1,28 +1,27 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { alerts, get, post } from '../api.js'
+import { get, post, watchProject } from '../api.js'
 import { toast, confirmSheet, tick } from '../ui.js'
 import { readCache, writeCache } from '../cache.js'
-
-async function watchRun() {
-  try { await alerts.watch({ id: sid.value }); toast('已开启后台提醒，系统省电时可能延迟') }
-  catch (e) { toast(e.message, 'bad') }
-}
+import { isNewServer } from '../compat.js'
+import RunStep from '../components/RunStep.vue'
 
 const route = useRoute(), router = useRouter()
 const pid = route.params.projectId
 const CK = 'detail:' + pid
 // 先显示上次的数据，再在后台刷新
-const s = reactive({ project: null, rec: {}, graph: null, gtask: null, sim: null, prep: null, cfg: null, run: null, report: null, reportStep: '', ...readCache(CK) })
-let logFrom = 0                        // 报告日志已读到第几行，只取新增部分
+const s = reactive({ project: null, rec: {}, graph: null, gtask: null, sim: null, prep: null, cfg: null, run: null, report: null, reportStep: '', status: null, ...readCache(CK) })
+let logFrom = 0, logId = ''            // 报告日志已读到第几行，只取新增部分
 const busy = ref('')
 const error = ref('')
-const rounds = ref(0)
 const open = ref(-1)                   // 手动展开的已完成步骤
 
 const sid = computed(() => s.rec.simulation_id || s.sim?.simulation_id || '')
-const rid = computed(() => s.rec.report_id || s.report?.report_id || '')
+// 只认记录里指向的报告和本次刚点生成的那份：重新推演后，缓存里的旧报告不能再当成当前的
+const rid = computed(() => s.rec.report_id || (s.report?.local ? s.report.report_id : '') || '')
+const report = computed(() => s.report?.report_id === rid.value ? s.report : null)
+const newServer = computed(() => isNewServer(s.status))
 
 // 每一步的状态：wait | run | done | fail
 const steps = computed(() => {
@@ -40,7 +39,7 @@ const steps = computed(() => {
   const rs = s.run?.runner_status
   if (e === 'done' && rs && rs !== 'idle') r = ['completed', 'stopped'].includes(rs) ? 'done' : rs === 'failed' ? 'fail' : 'run'
   let rep = 'wait'
-  if (r === 'done' && rid.value) rep = s.report?.status === 'completed' ? 'done' : s.report?.status === 'failed' ? 'fail' : 'run'
+  if (r === 'done' && rid.value) rep = report.value?.status === 'completed' ? 'done' : report.value?.status === 'failed' ? 'fail' : 'run'
   const chat = rep === 'done' ? 'done' : 'wait'
   return [g, e, r, rep, chat]
 })
@@ -57,7 +56,7 @@ async function refresh() {
     s.project = project
     s.rec = records.projects.find(x => x.project_id === pid) || {}
     error.value = ''
-    const jobs = []
+    const jobs = [get('/studio-api/status').then(v => { s.status = v }, () => {})]
     if (project.status === 'graph_building' && project.graph_build_task_id) {
       jobs.push(get(`/api/graph/task/${project.graph_build_task_id}`).then(v => { s.gtask = v }, () => {}))
     }
@@ -73,19 +72,21 @@ async function refresh() {
       }, () => {}))
     }
     if (sid.value) jobs.push((async () => {
-      const [sim, run] = await Promise.all([get(`/api/simulation/${sid.value}`), get(`/api/simulation/${sid.value}/run-status`).catch(() => null)])
+      const [sim, run] = await Promise.all([get(`/api/simulation/${sid.value}`), get(`/api/simulation/${sid.value}/run-status`).catch(() => s.run)])
       s.sim = sim; s.run = run
       if (sim.status === 'preparing') {
-        s.cfg = null; rounds.value = 0     // 重新准备后要读新参数
+        s.cfg = null     // 重新准备后要读新参数
         s.prep = await post('/api/simulation/prepare/status', { simulation_id: sid.value }).catch(() => null)
       } else if (sim.status !== 'created' && !s.cfg?.config) {
         s.cfg = await get(`/api/simulation/${sid.value}/config/realtime`).catch(() => null)
       }
-      if (totalRounds.value && !rounds.value) rounds.value = totalRounds.value
     })())
     if (rid.value) jobs.push((async () => {
-      s.report = await get(`/api/report/${rid.value}`).catch(() => s.report)
-      if (s.report?.status === 'completed') return
+      const id = rid.value
+      if (id !== logId) { logId = id; logFrom = 0; s.reportStep = '' }
+      const fresh = await get(`/api/report/${id}`).catch(() => null)
+      if (fresh) s.report = { ...fresh, report_id: id, local: !s.rec.report_id }
+      if (report.value?.status === 'completed') return
       const log = await get(`/api/report/${rid.value}/agent-log`, { from_line: logFrom }).catch(() => null)
       const logs = log?.logs || []
       logFrom = log?.next_line ?? (logFrom + logs.length)
@@ -94,8 +95,8 @@ async function refresh() {
       else if (!s.reportStep) s.reportStep = '正在准备'
     })())
     await Promise.all(jobs)
-    const { project: pj, rec, graph, sim, cfg, run, report } = s
-    writeCache(CK, { project: pj, rec, graph, sim, cfg, run, report })
+    const { project: pj, rec, graph, sim, cfg, run, report: saved, status } = s
+    writeCache(CK, { project: pj, rec, graph, sim, cfg, run, report: saved, status })
   } catch (e) { error.value = e.message }
 }
 
@@ -110,7 +111,8 @@ async function act(name, fn) {
 
 // 不强制从头重建：后端会先看 Zep 里的数据能不能接着用（服务重启或等待超时后常常已经处理完）
 const buildGraph = () => act('graph', async () => {
-  const send = () => post('/api/graph/build', { project_id: pid, force: false }, { timeout: 120000 })
+  watchProject(pid)
+  const send = () => post('/api/graph/build', { project_id: pid, force: false, auto_prepare: true }, { timeout: 120000 })
   try { await send() } catch (e) {
     if (e.status === 409) await send()   // 中断的构建已被标为失败，再发一次就会重新构建
     else throw e
@@ -127,27 +129,30 @@ const graphError = computed(() => {
 async function prepare() {
   if (!(await confirmSheet({ title: '准备推演环境？', body: '会调用模型为每个角色写人设、生成推演参数，产生模型费用，通常要几分钟到十几分钟。', ok: '开始准备' }))) return
   act('env', async () => {
+    // 服务器可能已经自动开始了，先看一眼，别建出第二份
+    await refresh()
+    if (!['wait', 'fail'].includes(steps.value[1])) return
     let id = sid.value
     if (!id) {
       const c = await post('/api/simulation/create', { project_id: pid, graph_id: s.project.graph_id, enable_twitter: true, enable_reddit: true })
       id = c.simulation_id; s.sim = { simulation_id: id, status: 'created' }
     }
     await post('/api/simulation/prepare', { simulation_id: id, use_llm_for_profiles: true, parallel_profile_count: 5, force_regenerate: steps.value[1] === 'fail' }, { timeout: 120000 })
+    watchProject(pid)
   })
 }
-async function start() {
-  const n = rounds.value || totalRounds.value
-  if (!(await confirmSheet({ title: `开始推演 ${n} 轮？`, body: `两个平台同时进行，每一轮都会调用模型，轮数越多费用越高。\n推演在服务器上运行，可以离开 App。`, ok: '开始推演' }))) return
-  act('run', () => post('/api/simulation/start', { simulation_id: sid.value, platform: 'parallel', force: steps.value[2] === 'fail', enable_graph_memory_update: true, ...(n && n < totalRounds.value ? { max_rounds: n } : {}) }, { timeout: 120000 }))
-}
-async function stopRun() {
-  if (!(await confirmSheet({ title: '停止这次推演？', body: `已经跑完的 ${s.run?.current_round || 0} 轮会保留，可以直接生成报告。\n停止后不能从下一轮接着跑，已经花掉的模型费用不会退回。`, ok: '停止推演', cancel: '继续推演', danger: true }))) return
-  act('stop', () => post('/api/simulation/stop', { simulation_id: sid.value }))
-}
 const genReport = () => act('report', async () => {
-  const r = await post('/api/report/generate', { simulation_id: sid.value, force_regenerate: steps.value[3] === 'fail' }, { timeout: 120000 })
-  s.report = { report_id: r.report_id, status: r.status === 'completed' ? 'completed' : 'generating' }
+  // 不传强制重写：失败的报告从写好的章节接着写
+  const r = await post('/api/report/generate', { simulation_id: sid.value }, { timeout: 120000 })
+  s.report = { report_id: r.report_id, status: r.status === 'completed' ? 'completed' : 'generating', local: true }
+  watchProject(pid)
 })
+// 重新推演后，现在这份报告变成上一份
+function onStarted() {
+  if (!newServer.value) return
+  s.rec = { ...s.rec, previous_report_id: s.rec.report_id || s.rec.previous_report_id, report_id: undefined }
+  s.report = null; s.reportStep = ''
+}
 
 const pct = v => Math.max(2, Math.min(100, Math.round(v || 0))) + '%'
 const hours = h => h >= 24 ? `${Math.round(h / 24 * 10) / 10} 天` : `${h} 小时`
@@ -167,7 +172,7 @@ const PILL = { wait: ['idle', '等待'], run: ['run', '进行中'], done: ['ok',
       <li v-for="(name, i) in NAMES" :key="i" class="st rise" :class="[steps[i], { now: i === current }]" :style="{ '--i': i }">
         <div class="ic"><span v-if="steps[i] === 'done'">✓</span><span v-else-if="steps[i] === 'fail'">!</span><span v-else>{{ i + 1 }}</span></div>
         <div class="card" :class="{ tap: steps[i] === 'done' && i < 3 }" @click="steps[i] === 'done' && i < 3 && (open = open === i ? -1 : i)">
-          <h4>{{ name }}<span class="pill" :class="PILL[steps[i]][0]"><span v-if="steps[i] === 'run'" class="dot"></span>{{ i === 2 && steps[2] === 'run' && s.run ? `第 ${s.run.current_round}/${s.run.total_rounds} 轮` : PILL[steps[i]][1] }}</span></h4>
+          <h4>{{ name }}<span class="pill" :class="PILL[steps[i]][0]"><span v-if="steps[i] === 'run'" class="dot"></span>{{ i === 2 && steps[2] === 'run' && s.run ? (s.run.runner_status === 'stopping' ? '正在整理图谱' : `第 ${s.run.current_round}/${s.run.total_rounds} 轮`) : PILL[steps[i]][1] }}</span></h4>
 
           <!-- 1 图谱 -->
           <template v-if="i === 0">
@@ -186,38 +191,21 @@ const PILL = { wait: ['idle', '等待'], run: ['run', '进行中'], done: ['ok',
             </template>
             <template v-else-if="steps[1] === 'run'"><p>{{ s.prep?.progress_detail?.current_stage_name || s.prep?.message || '正在生成角色和推演参数' }}<span v-if="s.prep?.progress_detail?.total_items"> · {{ s.prep.progress_detail.current_item }}/{{ s.prep.progress_detail.total_items }}</span></p><div class="bar"><i :style="{ width: pct(s.prep?.progress) }"></i></div></template>
             <template v-else-if="steps[1] === 'fail'"><p class="err">{{ s.sim?.error || '环境准备失败' }}</p><button class="btn sm" :disabled="busy === 'env'" @click.stop="prepare">重试</button></template>
-            <template v-else-if="steps[0] === 'done'"><p>为图谱里的人物生成角色和人设，并设置推演参数。</p><button class="btn sm" :disabled="busy === 'env'" @click.stop="prepare">准备环境</button></template>
+            <template v-else-if="steps[0] === 'done'"><p>为图谱里的人物生成角色和人设，并设置推演参数。<template v-if="newServer">服务器会自动接着做，没有开始的话点下面的按钮。</template></p><button class="btn sm" :disabled="busy === 'env'" @click.stop="prepare">准备环境</button></template>
             <p v-else>图谱完成后才能开始</p>
           </template>
 
           <!-- 3 推演 -->
-          <template v-if="i === 2">
-            <template v-if="steps[2] === 'run'">
-              <button v-if="alerts" class="btn sm ghost" @click.stop="watchRun">推演结束时通知我</button>
-              <p>信息流平台 {{ s.run.twitter_actions_count || 0 }} 个动作 · 社区论坛 {{ s.run.reddit_actions_count || 0 }} 个动作</p>
-              <div class="bar"><i :style="{ width: pct(s.run.progress_percent) }"></i></div>
-              <div class="row2" style="margin-top:10px"><button class="btn sm" style="flex:1" @click.stop="router.push(`/p/${pid}/feed/${sid}`)">看实时动态</button><button class="btn sm ghost" :disabled="busy === 'stop'" @click.stop="stopRun">停止</button></div>
-            </template>
-            <template v-else-if="steps[2] === 'done'">
-              <p>跑完 {{ s.run.current_round }}/{{ s.run.total_rounds }} 轮 · 共 {{ s.run.total_actions_count }} 个动作{{ s.run.runner_status === 'stopped' ? ' · 手动停止' : '' }}</p>
-              <transition name="grow"><button v-if="open === 2" class="btn sm ghost" @click.stop="router.push(`/p/${pid}/feed/${sid}`)">回看动态</button></transition>
-            </template>
-            <template v-else-if="steps[2] === 'fail'"><p class="err">{{ s.run?.error || '推演失败' }}</p><button class="btn sm" :disabled="busy === 'run'" @click.stop="start">重新开始</button></template>
-            <template v-else-if="steps[1] === 'done'">
-              <label class="lbl" for="rounds">推演轮数：<b class="num">{{ rounds }}</b> / {{ totalRounds }}（可以先少跑几轮试试）</label>
-              <input id="rounds" v-model.number="rounds" type="range" min="1" :max="totalRounds || 1" class="range" @click.stop>
-              <button class="btn sm" :disabled="busy === 'run'" @click.stop="start">开始推演</button>
-            </template>
-            <p v-else>环境准备好后才能开始</p>
-          </template>
+          <RunStep v-if="i === 2" :pid="pid" :sid="sid" :run="s.run" :state="steps[2]" :ready="steps[1] === 'done'" :total="totalRounds" :new-server="newServer" :open="open === 2" @started="onStarted(); refresh()" @changed="refresh" />
 
           <!-- 4 报告 -->
           <template v-if="i === 3">
-            <template v-if="steps[3] === 'done'"><p>{{ s.report.outline?.title || '报告已完成' }}</p><button class="btn sm" @click.stop="router.push('/report/' + rid)">阅读报告</button></template>
+            <template v-if="steps[3] === 'done'"><p>{{ report.outline?.title || '报告已完成' }}</p><button class="btn sm" @click.stop="router.push('/report/' + rid)">阅读报告</button></template>
             <template v-else-if="steps[3] === 'run'"><p>{{ s.reportStep || '正在生成' }}</p><div class="bar indeterminate"><i></i></div><button class="btn sm ghost" style="margin-top:10px" @click.stop="router.push('/report/' + rid)">查看生成过程</button></template>
-            <template v-else-if="steps[3] === 'fail'"><p class="err">{{ s.report?.error || '报告生成失败' }}</p><button class="btn sm" :disabled="busy === 'report'" @click.stop="genReport">重新生成</button></template>
+            <template v-else-if="steps[3] === 'fail'"><p class="err">{{ report?.error || '报告生成失败' }}</p><button class="btn sm" :disabled="busy === 'report'" @click.stop="genReport">重新生成</button></template>
             <template v-else-if="steps[2] === 'done'"><p>报告助手会查阅推演记录和图谱，写一份分析报告。</p><button class="btn sm" :disabled="busy === 'report'" @click.stop="genReport">生成报告</button></template>
             <p v-else>推演结束后可以生成</p>
+            <button v-if="s.rec.previous_report_id" class="btn sm ghost" @click.stop="router.push('/report/' + s.rec.previous_report_id)">查看上一份报告</button>
           </template>
 
           <!-- 5 互动 -->
@@ -258,5 +246,4 @@ h4{margin:0;font-size:15px;display:flex;justify-content:space-between;gap:8px;al
 .bar i{display:block;height:100%;background:var(--run);border-radius:3px;transition:width 800ms var(--ease-out)}
 .bar.indeterminate i{width:35%;animation:slide 1.4s var(--ease) infinite}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
-.range{width:100%;accent-color:var(--accent)}
 </style>

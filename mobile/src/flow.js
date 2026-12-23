@@ -1,8 +1,8 @@
 // 把服务器上的项目/模拟/报告状态翻译成手机上的五步进度
 export const STAGES = ['图谱', '环境', '推演', '报告', '互动']
 
-export function stageOf(p) {
-  // p 来自 /studio-api/records 的 projects[] 项
+export function stageOf(p, record) {
+  // p 来自 /studio-api/records 的 projects[] 项，record 是 simulations[] 里对应的那一项
   const st = p.status, sim = p.simulation_status, run = p.simulation_run_status, rep = p.report_status
   const marks = ['', '', '', '', '']
   if (st === 'failed') { marks[0] = 'x'; return { marks, label: '图谱失败', cls: 'bad', step: 0 } }
@@ -16,10 +16,10 @@ export function stageOf(p) {
     marks[1] = 'd'; return { marks, label: '待开始推演', cls: 'idle', step: 2 }
   }
   marks[1] = 'd'
-  if (['starting', 'running', 'paused', 'stopping'].includes(run)) { marks[2] = 'r'; return { marks, label: '推演中', cls: 'run', step: 2 } }
+  if (['starting', 'running', 'paused', 'stopping'].includes(run)) { marks[2] = 'r'; return { marks, label: run === 'stopping' ? '正在整理图谱' : '推演中', cls: 'run', step: 2 } }
   if (run === 'failed') { marks[2] = 'x'; return { marks, label: '推演失败', cls: 'bad', step: 2 } }
   marks[2] = 'd'
-  if (!p.report_id) return { marks, label: '待生成报告', cls: 'idle', step: 3 }
+  if (!p.report_id) return { marks, label: run === 'stopped' && record?.error ? '提前结束，待生成报告' : '待生成报告', cls: 'idle', step: 3 }
   if (rep === 'failed') { marks[3] = 'x'; return { marks, label: '报告失败', cls: 'bad', step: 3 } }
   if (rep !== 'completed') { marks[3] = 'r'; return { marks, label: '生成报告中', cls: 'run', step: 3 } }
   marks[3] = 'd'; marks[4] = 'd'

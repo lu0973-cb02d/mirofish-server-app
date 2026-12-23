@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { get, post } from '../api.js'
 import { toast, confirmSheet, tick } from '../ui.js'
 import { ACTION_LABEL, initial } from '../flow.js'
+import { PLATFORM_NAME, platformsOf, noticeLines } from '../run.js'
 import Seg from '../components/Seg.vue'
 import { readCache, writeCache } from '../cache.js'
 
@@ -17,13 +18,18 @@ const actions = ref(cached?.actions || { twitter: [], reddit: [] })   // 每个�
 const busy = ref(false)
 let timer, alive = true
 
+const platforms = computed(() => platformsOf(run.value))
+const stopping = computed(() => run.value?.runner_status === 'stopping')
 const running = computed(() => ['starting', 'running', 'paused', 'stopping'].includes(run.value?.runner_status))
 async function load() {
   try {
     // 只取进度和每个平台最近 300 条动作，不再整份下载
     const recent = platform => get(`/api/simulation/${sid}/actions`, { platform, limit: 300 }).then(d => d.actions || [])
-    const [r, twitter, reddit] = await Promise.all([get(`/api/simulation/${sid}/run-status`), recent('twitter'), recent('reddit')])
+    const r = await get(`/api/simulation/${sid}/run-status`)
+    const used = platformsOf(r)
+    const [twitter, reddit] = await Promise.all(['twitter', 'reddit'].map(p => used.includes(p) ? recent(p) : []))
     run.value = r; actions.value = { twitter, reddit }
+    if (!used.includes(platform.value)) platform.value = used[0]
     writeCache(CK, { run: r, actions: actions.value })
   } catch (e) { toast(e.message, 'bad') }
   // 推演结束后内容不会再变，不再反复刷新
@@ -63,7 +69,9 @@ async function stop() {
 <template>
   <main class="page" :class="running ? 'docked' : 'bare'">
     <button class="back" @click="$router.back()">‹ 详情</button>
-    <Seg v-model="platform" :options="[{ value: 'twitter', label: '信息流平台' }, { value: 'reddit', label: '社区论坛' }]" />
+    <Seg v-if="platforms.length > 1" v-model="platform" :options="platforms.map(value => ({ value, label: PLATFORM_NAME[value] }))" />
+    <div v-else class="lbl">这次只跑了{{ PLATFORM_NAME[platforms[0]] }}</div>
+    <p v-for="(n, i) in noticeLines(run?.notice)" :key="i" class="note">{{ n }}</p>
     <div v-if="!run" class="stack" style="margin-top:12px"><div v-for="i in 4" :key="i" class="skeleton" style="height:90px"></div></div>
     <div v-else-if="!groups.length" class="empty"><b>这个平台还没有动态</b>{{ running ? '角色们正在行动，稍等一下。' : '' }}</div>
     <transition name="fade" mode="out-in">
@@ -83,13 +91,14 @@ async function stop() {
       </div>
     </transition>
     <div v-if="running" class="dock">
-      <div class="prog"><span class="lbl num">第 {{ run.current_round }}/{{ run.total_rounds }} 轮{{ left }}</span><div class="bar"><i :style="{ width: (run.progress_percent || 0) + '%' }"></i></div></div>
-      <button class="btn danger sm" :disabled="busy" @click="stop">停止</button>
+      <div class="prog"><span class="lbl num">{{ stopping ? '正在整理图谱' : `第 ${run.current_round}/${run.total_rounds} 轮${left}` }}</span><div class="bar"><i :style="{ width: (run.progress_percent || 0) + '%' }"></i></div></div>
+      <button v-if="!stopping" class="btn danger sm" :disabled="busy" @click="stop">停止</button>
     </div>
   </main>
 </template>
 
 <style scoped>
+.note{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:var(--run-soft);font-size:13px;overflow-wrap:anywhere}
 .roundtag{font-size:11px;font-weight:600;color:var(--mute);text-align:center;margin:6px 0 0}
 .post{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px}
 .av{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;font-weight:700;background:var(--accent-soft);color:var(--accent)}

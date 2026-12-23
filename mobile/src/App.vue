@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { App as CapApp } from '@capacitor/app'
-import { setAuthLostHandler } from './api.js'
+import { alerts, setAuthLostHandler } from './api.js'
 import { ui, toast } from './ui.js'
 import TabBar from './components/TabBar.vue'
 
@@ -20,6 +20,8 @@ router.afterEach((to, from) => {
 setAuthLostHandler(() => { toast('登录已失效，请重新登录', 'bad'); router.replace('/login') })
 
 onMounted(() => {
+  // 点通知进来：冷启动时原生侧会留着事件，等这里订阅后再发
+  alerts?.addListener('open', ({ id }) => router.isReady().then(() => router.push('/p/' + id)))
   CapApp.addListener('backButton', ({ canGoBack }) => {
     if (ui.confirm) { ui.confirm.resolve(false); ui.confirm = null; return }
     if (canGoBack && router.currentRoute.value.meta.depth > 0) router.back()
@@ -28,7 +30,7 @@ onMounted(() => {
   }).catch(() => {})
 })
 
-function answer(v) { const c = ui.confirm; ui.confirm = null; c?.resolve(v) }
+function answer(v) { const c = ui.confirm; ui.confirm = null; c?.resolve(v && c.input !== undefined ? c.input : v) }
 </script>
 
 <template>
@@ -51,6 +53,7 @@ function answer(v) { const c = ui.confirm; ui.confirm = null; c?.resolve(v) }
           <div class="grip"></div>
           <h3>{{ ui.confirm.title }}</h3>
           <p v-if="ui.confirm.body">{{ ui.confirm.body }}</p>
+          <input v-if="ui.confirm.input !== undefined" v-model="ui.confirm.input" class="input" :maxlength="ui.confirm.maxlength" @keydown.enter="answer(true)">
           <button class="btn" :class="{ danger: ui.confirm.danger }" @click="answer(true)">{{ ui.confirm.ok }}</button>
           <button class="btn ghost" @click="answer(false)">{{ ui.confirm.cancel }}</button>
         </div>

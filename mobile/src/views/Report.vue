@@ -2,7 +2,8 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api.js'
-import { toast } from '../ui.js'
+import { toast, tick } from '../ui.js'
+import { canShare, copyText, shareText, saveMarkdown, reportMarkdown } from '../share.js'
 import { renderMarkdown } from '../md.js'
 import { readCache, writeCache } from '../cache.js'
 
@@ -13,6 +14,7 @@ const log = ref([])
 const showLog = ref(false)
 const active = ref(0)
 const pageEl = ref(null)
+const stale = ref(false)          // 重新推演前的旧报告
 let timer, alive = true, nextLine = 0
 
 const done = computed(() => report.value?.status === 'completed')
@@ -31,7 +33,20 @@ async function load() {
   if (alive && !done.value && report.value?.status !== 'failed') timer = setTimeout(load, 2500)
   else if (done.value) nextTick(observe)
 }
-onMounted(() => { if (done.value) nextTick(observe); load() })
+onMounted(() => {
+  if (done.value) nextTick(observe)
+  load()
+  get('/studio-api/records').then(r => { stale.value = !!r.reports?.find(x => x.report_id === rid)?.stale }, () => {})
+})
+async function exportReport(kind) {
+  const title = report.value.outline?.title || '分析报告', text = reportMarkdown(report.value)
+  try {
+    if (kind === 'copy') { await copyText(text); toast('已复制') }
+    else if (kind === 'share') await shareText(title, text)
+    else if (await saveMarkdown(title, text)) toast('已保存')
+    tick()
+  } catch (e) { toast(e.message || '操作失败', 'bad') }
+}
 onUnmounted(() => { alive = false; clearTimeout(timer); io?.disconnect() })
 
 let io
@@ -48,6 +63,12 @@ const logLine = x => `${LOG_TEXT[x.action]}${x.details?.section_title || x.secti
   <main ref="pageEl" class="page bare">
     <button class="back" @click="router.back()">‹ 返回</button>
     <div class="h" style="margin-top:0"><h2>{{ report?.outline?.title || '分析报告' }}</h2></div>
+    <div v-if="stale || report?.stale" class="card stale">这是重新推演前的报告</div>
+    <div v-if="done" class="export">
+      <button class="btn sm ghost" @click="exportReport('copy')">复制</button>
+      <button v-if="canShare" class="btn sm ghost" @click="exportReport('share')">分享</button>
+      <button class="btn sm ghost" @click="exportReport('save')">保存为 Markdown</button>
+    </div>
 
     <template v-if="report && !done">
       <div class="card gen">
@@ -77,6 +98,8 @@ const logLine = x => `${LOG_TEXT[x.action]}${x.details?.section_title || x.secti
 </template>
 
 <style scoped>
+.stale{margin-bottom:10px;background:var(--run-soft);border-color:transparent;font-size:14px}
+.export{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .gen{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;border-color:var(--run)}
 .gen p{margin:0;font-size:13px}
 .gen .btn{align-self:flex-start}

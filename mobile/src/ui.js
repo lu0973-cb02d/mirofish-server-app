@@ -39,9 +39,9 @@ export function toast(text, kind = 'ok') {
   toastTimer = setTimeout(() => { ui.toast = null }, 2600)
 }
 
-// 页面内确认：返回 Promise<boolean>
-export function confirmSheet({ title, body, ok = '确定', cancel = '取消', danger = false }) {
-  return new Promise(resolve => { ui.confirm = { title, body, ok, cancel, danger, resolve } })
+// 页面内确认：返回 Promise<boolean>；传了 input 时多一个输入框，确认后返回输入的文字
+export function confirmSheet({ title, body, ok = '确定', cancel = '取消', danger = false, input, maxlength }) {
+  return new Promise(resolve => { ui.confirm = { title, body, ok, cancel, danger, input, maxlength, resolve } })
 }
 
 export function tick(style = 'light') {

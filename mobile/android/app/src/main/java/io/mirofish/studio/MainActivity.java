@@ -6,6 +6,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle state) {
         registerPlugin(RunAlerts.class);
+        registerPlugin(Exporter.class);
         super.onCreate(state);
     }
 }
