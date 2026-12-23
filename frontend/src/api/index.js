@@ -1,64 +1,42 @@
 import axios from 'axios'
-import i18n from '../i18n'
+import i18n, { localize } from '../i18n'
 
-// 创建axios实例
+const { t } = i18n.global
+
 const service = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '',
-  timeout: 300000, // 5分钟超时（本体生成可能需要较长时间）
+  timeout: 300000, // 分析资料可能要几分钟
   headers: {
     'Content-Type': 'application/json',
     'X-MiroFish-Studio': '1'
   }
 })
 
-// 请求拦截器
-service.interceptors.request.use(
-  config => {
-    config.headers['Accept-Language'] = i18n.global.locale.value
-    return config
-  },
-  error => {
-    console.error('Request error:', error)
-    return Promise.reject(error)
-  }
-)
+service.interceptors.request.use(config => {
+  config.headers['Accept-Language'] = i18n.global.locale.value
+  return config
+})
 
-// 响应拦截器（容错重试机制）
 service.interceptors.response.use(
   response => {
-    const res = response.data
-    
-    // 如果返回的状态码不是success，则抛出错误
-    if (!res.success && res.success !== undefined) {
-      console.error('API Error:', res.error || res.message || 'Unknown error')
-      const error = new Error(res.error || res.message || 'Error')
+    const data = localize(response.data)
+    if (data.success === false) {
+      const error = new Error(data.error || data.message || t('studio.apiInvalidResponse'))
       // 202 + pending：请求已接受，事情还在做，调用方不当作失败
-      error.pending = res.pending === true
+      error.pending = data.pending === true
       return Promise.reject(error)
     }
-    
-    return res
+    return data
   },
   error => {
-    console.error('Response error:', error)
-    const apiError = error.response?.data?.error || error.response?.data?.message
-    
-    // 处理超时
-    if (error.code === 'ECONNABORTED' && error.message.includes('timeout')) {
-      console.error('Request timeout')
-    }
-    
-    // 处理网络错误
-    if (error.message === 'Network Error') {
-      console.error('Network error - please check your connection')
-    }
-
-    // Axios rejects non-2xx responses before the success interceptor can
-    // surface the backend's safe, actionable error message.
-    if (typeof apiError === 'string' && apiError) {
-      error.message = apiError
-    }
-    
+    // 服务器写明了原因就用它的话，否则说清楚是超时、连不上，还是服务器出错
+    const { data, status } = error.response || {}
+    const reason = localize(data?.error || data?.message)
+    if (typeof reason === 'string' && reason) error.message = reason
+    else if (status) error.message = t('studio.apiFailed', { status })
+    else if (['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) error.message = t('studio.apiTimeout')
+    else if (error.code !== 'ERR_CANCELED') error.message = t('studio.apiUnreachable')
+    console.error('API error:', error.message)
     return Promise.reject(error)
   }
 )

@@ -4,8 +4,18 @@
 </template>
 
 <script setup>
+import { watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
 const isDesktop = Boolean(window.mirofishDesktop)
 document.documentElement.classList.toggle('desktop-runtime', isDesktop)
+
+const { t, locale } = useI18n()
+watch(locale, language => {
+  document.documentElement.lang = language
+  document.title = `MiroFish Studio · ${t('common.desktopCaption')}`
+  window.mirofishDesktop?.setLanguage?.(language) // 托盘菜单跟着换
+}, { immediate: true })
 </script>
 
 <style>

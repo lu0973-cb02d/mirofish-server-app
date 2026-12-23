@@ -39,7 +39,6 @@ const toggleDropdown = () => {
 const switchLocale = (key) => {
   locale.value = key
   localStorage.setItem('locale', key)
-  document.documentElement.lang = key
   open.value = false
 }
 
@@ -51,7 +50,6 @@ const onClickOutside = (e) => {
 
 onMounted(() => {
   document.addEventListener('click', onClickOutside)
-  document.documentElement.lang = locale.value
 })
 
 onUnmounted(() => {

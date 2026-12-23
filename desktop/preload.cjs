@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('mirofishDesktop', Object.freeze({
   openDataFolder: () => ipcRenderer.invoke('desktop:open-data-folder'),
   openGuide: () => ipcRenderer.invoke('desktop:open-guide'),
   showWindow: () => ipcRenderer.invoke('desktop:show-window'),
+  setLanguage: (language) => ipcRenderer.invoke('desktop:set-language', language),
   quit: () => ipcRenderer.invoke('desktop:quit')
 }))

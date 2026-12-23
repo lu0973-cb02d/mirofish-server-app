@@ -158,7 +158,7 @@ PROVIDER_PRESETS = (
     {"id": "gemini", "name": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": ""},
     {"id": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": ""},
     {"id": "ollama", "name": "本地 Ollama", "base_url": "http://127.0.0.1:11434/v1", "model": ""},
-    {"id": "vertex", "name": "Google Vertex AI（API Key）", "base_url": "https://aiplatform.googleapis.com",
+    {"id": "vertex", "name": "Google Vertex AI (API Key)", "base_url": "https://aiplatform.googleapis.com",
      "model": "gemini-3.8-flash", "provider": "vertex"},
     {"id": "custom", "name": "自定义兼容接口", "base_url": "", "model": ""},
 )

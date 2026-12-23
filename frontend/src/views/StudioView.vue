@@ -22,7 +22,7 @@
     <main id="studio-main" class="studio-main" tabindex="-1">
       <header class="topbar">
         <div class="breadcrumb">{{ $t('studio.localStudio') }} <span>/</span> <strong>{{ currentNavigation.name }}</strong></div>
-        <div class="topbar-actions"><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? $t('studio.serviceConnected') : initialLoading ? $t('studio.connecting') : $t('studio.disconnected') }}</span><span v-if="status.version" class="version-pill">v{{ status.version }}</span><button class="icon-button" type="button" :aria-label="$t('studio.refreshStatusLabel')" :title="$t('studio.refreshStatus')" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
+        <div class="topbar-actions"><LanguageSwitcher /><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? $t('studio.serviceConnected') : initialLoading ? $t('studio.connecting') : $t('studio.disconnected') }}</span><span v-if="status.version" class="version-pill">v{{ status.version }}</span><button class="icon-button" type="button" :aria-label="$t('studio.refreshStatusLabel')" :title="$t('studio.refreshStatus')" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
       </header>
 
       <div class="workspace">
@@ -47,7 +47,7 @@
               <div class="launch-copy"><div><span class="section-kicker">{{ $t('studio.readiness') }}</span><h2>{{ canCreate ? $t('studio.configReady') : $t('studio.confirmConfig') }}</h2><p>{{ $t('studio.readinessDesc') }}</p></div><span class="setup-summary" :class="{ ready: canCreate }"><strong>{{ Number(modelReady) + Number(zepReady) + Number(engineReady) }}<small>/ 3</small></strong><span>{{ $t('studio.ready') }}</span></span></div>
               <div class="setup-steps">
                 <button class="setup-step" :class="{ complete: modelReady }" @click="setTab('models')"><span class="step-number"><Icon v-if="modelReady" name="check" /><template v-else>01</template></span><span><strong>{{ $t('studio.chooseModel') }}</strong><small>{{ modelReady ? activeModel.name : $t('studio.chooseModelHint') }}</small></span><Icon name="chevron" /></button>
-                <button class="setup-step" :class="{ complete: zepReady }" @click="setTab('zep')"><span class="step-number"><Icon v-if="zepReady" name="check" /><template v-else>02</template></span><span><strong>{{ $t('studio.connectZep') }}</strong><small>{{ zepReady ? status.zep?.active_name || activeZep.name : $t('studio.connectZepHint') }}</small></span><Icon name="chevron" /></button>
+                <button class="setup-step" :class="{ complete: zepReady }" @click="setTab('zep')"><span class="step-number"><Icon v-if="zepReady" name="check" /><template v-else>02</template></span><span><strong>{{ $t('studio.connectZep') }}</strong><small>{{ zepReady ? activeZep.name : $t('studio.connectZepHint') }}</small></span><Icon name="chevron" /></button>
                 <button class="setup-step" :class="{ complete: engineReady }" :disabled="!!action || !connected" @click="engineReady ? openNew() : engineAction('start')"><span class="step-number"><Icon v-if="engineReady" name="check" /><template v-else>03</template></span><span><strong>{{ engineReady ? $t('studio.createNewRun') : $t('studio.startSimulationEngine') }}</strong><small>{{ engineReady ? canCreate ? $t('studio.startFromMaterial') : $t('studio.finishSetupFirst') : $t('studio.startThenSimulate') }}</small></span><Icon :name="action === 'engine-start' ? 'loader' : 'arrow'" :class="{ spinning: action === 'engine-start' }" /></button>
               </div>
             </section>
@@ -72,7 +72,7 @@
 
           <div class="dashboard-bottom">
             <section class="surface recent-card"><div class="section-title"><h2>{{ $t('studio.recentRuns') }}</h2><button class="text-button" @click="setTab('records')">{{ $t('studio.allRecords') }}<Icon name="arrow" /></button></div><div v-if="recordsLoading" class="empty-state compact"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingRecords') }}</p></div><div v-else-if="recordsError" class="empty-state compact"><Icon name="info" /><p>{{ recordsError }}</p><button class="text-button" @click="loadRecords">{{ $t('common.retry') }}</button></div><div v-else-if="!recentProjects.length" class="empty-state compact"><span class="empty-icon"><Icon name="folder" /></span><h3>{{ $t('studio.noProjects') }}</h3><p>{{ $t('studio.noProjectsDesc') }}</p><button class="text-button" :disabled="!canCreate" @click="openNew">{{ $t('studio.createFirst') }}<Icon name="arrow" /></button></div><div v-else class="recent-list"><button v-for="project in recentProjects" :key="project.project_id" class="recent-row" :disabled="!engineReady" @click="openRecord(project)"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><span class="recent-main"><strong>{{ project.name || $t('studio.untitled') }}</strong><small>{{ formatDate(project.created_at) }}</small></span><span class="badge badge-neutral">{{ projectStatus(project) }}</span><Icon name="chevron" /></button></div><p v-if="recentProjects.length && !engineReady" class="card-bottom-note">{{ $t('studio.startEngineToOpen') }}</p></section>
-            <section class="surface current-card"><div class="section-title"><h2>{{ $t('studio.currentConfig') }}</h2><span class="quiet-label">{{ $t('studio.usedByNewTasks') }}</span></div><button class="current-config" @click="setTab('models')"><span class="config-icon"><Icon name="cpu" /></span><span><small>{{ $t('studio.aiModel') }}</small><strong>{{ activeModel?.name || $t('studio.noModelPreset') }}</strong><em>{{ activeModel?.model || $t('studio.addAndActivate') }}</em></span><Icon name="chevron" /></button><button class="current-config" @click="setTab('zep')"><span class="config-icon"><Icon name="link" /></span><span><small>{{ $t('studio.zepMemory') }}</small><strong>{{ status.zep?.active_name || activeZep?.name || $t('studio.zepNotConfigured') }}</strong><em>{{ config.auto_zep ? $t('studio.autoSwitchOn') : $t('studio.autoSwitchOff') }} · {{ $t('studio.savedConnectionCount', { count: config.zep.length }) }}</em></span><Icon name="chevron" /></button><div class="local-note"><Icon name="shield" /><p>{{ $t('studio.keysNote') }}</p></div></section>
+            <section class="surface current-card"><div class="section-title"><h2>{{ $t('studio.currentConfig') }}</h2><span class="quiet-label">{{ $t('studio.usedByNewTasks') }}</span></div><button class="current-config" @click="setTab('models')"><span class="config-icon"><Icon name="cpu" /></span><span><small>{{ $t('studio.aiModel') }}</small><strong>{{ activeModel?.name || $t('studio.noModelPreset') }}</strong><em>{{ activeModel?.model || $t('studio.addAndActivate') }}</em></span><Icon name="chevron" /></button><button class="current-config" @click="setTab('zep')"><span class="config-icon"><Icon name="link" /></span><span><small>{{ $t('studio.zepMemory') }}</small><strong>{{ activeZep?.name || $t('studio.zepNotConfigured') }}</strong><em>{{ config.auto_zep ? $t('studio.autoSwitchOn') : $t('studio.autoSwitchOff') }} · {{ $t('studio.savedConnectionCount', { count: config.zep.length }) }}</em></span><Icon name="chevron" /></button><div class="local-note"><Icon name="shield" /><p>{{ $t('studio.keysNote') }}</p></div></section>
           </div>
           <details class="logs-panel" @toggle="onLogsToggle"><summary><span><Icon name="activity" />{{ $t('studio.runLogs') }}</span><span>{{ $t('studio.logsWhen') }}<Icon name="chevron" /></span></summary><div class="logs-toolbar"><span>{{ $t('studio.recentLogs') }}</span><button class="text-button" :disabled="logsLoading" @click="loadLogs"><Icon name="refresh" :class="{ spinning: logsLoading }" />{{ $t('studio.refresh') }}</button></div><pre class="log-output">{{ logsLoading && !logs.length ? $t('studio.readingLogs') : logsError || logs.join('\n') || $t('studio.noLogs') }}</pre></details>
         </template>
@@ -130,9 +130,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { studioApi } from '../api/studio'
+import { localize } from '../i18n'
+import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import Icon from '../components/studio/StudioIcon.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const navigation = computed(() => [
@@ -235,7 +237,7 @@ async function refreshCore() {
   if (disposed || generation !== coreGeneration) return
   if (results[0].status === 'fulfilled') {
     const data = results[0].value || {}
-    Object.assign(config, data, { models: Array.isArray(data.models) ? data.models : [], zep: Array.isArray(data.zep) ? data.zep : [], presets: Array.isArray(data.presets) ? data.presets : [] })
+    Object.assign(config, data, { models: Array.isArray(data.models) ? data.models : [], zep: Array.isArray(data.zep) ? data.zep : [], presets: (Array.isArray(data.presets) ? data.presets : []).map(item => ({ ...item, name: localize(item.name) })) })
   }
   if (results[1].status === 'fulfilled') { Object.assign(status, results[1].value || {}); hasStatus.value = true }
   connected.value = results.every(item => item.status === 'fulfilled')
@@ -509,7 +511,7 @@ function openRecord(project) {
 function openReport(reportId) { if (engineReady.value) router.push(`/report/${encodeURIComponent(reportId)}`) }
 
 function endpointLabel(value) { try { return new URL(value).host } catch { return value || t('studio.customService') } }
-function formatDate(value) { if (!value) return t('studio.unknownTime'); const date = new Date(value); return Number.isNaN(date.getTime()) ? t('studio.unknownTime') : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) }
+function formatDate(value) { if (!value) return t('studio.unknownTime'); const date = new Date(value); return Number.isNaN(date.getTime()) ? t('studio.unknownTime') : new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) }
 function formatSize(value) { const bytes = Number(value); if (!Number.isFinite(bytes)) return t('studio.unknownSize'); if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`; return `${(bytes / 1024 ** 3).toFixed(1)} GB` }
 function formatUptime(value) { const minutes = Math.floor(Number(value) / 60); if (minutes < 1) return t('studio.underMinute'); if (minutes < 60) return t('studio.uptimeMinutes', { minutes }); return t('studio.uptimeHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 }) }
 function formatLatency(value) { return Number(value) >= 1000 ? t('studio.latencySeconds', { value: (Number(value) / 1000).toFixed(1) }) : t('studio.latencyMs', { value: Math.round(Number(value)) }) }

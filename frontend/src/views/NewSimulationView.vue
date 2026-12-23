@@ -1,6 +1,6 @@
 <template>
   <div class="new-workspace">
-    <header><RouterLink to="/" class="brand"><img src="/icon.png" alt="" />MiroFish <span>Studio</span></RouterLink><RouterLink to="/" class="back-link"><Icon name="arrow" />{{ $t('newRun.backToStudio') }}</RouterLink></header>
+    <header><RouterLink to="/" class="brand"><img src="/icon.png" alt="" />MiroFish <span>Studio</span></RouterLink><div class="header-actions"><LanguageSwitcher /><RouterLink to="/" class="back-link"><Icon name="arrow" />{{ $t('newRun.backToStudio') }}</RouterLink></div></header>
     <main>
       <div class="intro"><span class="eyebrow">NEW SIMULATION</span><h1>{{ $t('newRun.title') }}</h1><p>{{ $t('newRun.intro') }}</p></div>
       <div class="create-grid">
@@ -39,6 +39,7 @@ import { computed, onMounted, ref, toRef, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { setPendingUpload, newProjectDraft } from '../store/pendingUpload'
+import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import Icon from '../components/studio/StudioIcon.vue'
 
 const { t } = useI18n()

@@ -98,6 +98,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { readable } from '../i18n'
 import GraphPanel from '../components/GraphPanel.vue'
 import Step1GraphBuild from '../components/Step1GraphBuild.vue'
 import Step2EnvSetup from '../components/Step2EnvSetup.vue'
@@ -226,11 +227,9 @@ const handleGoBack = () => {
 // Only explicit user actions submit work. Loading a saved project only reads state.
 const readableError = (value, fallback) => {
   const message = typeof value === 'string' ? value : value?.message || ''
-  if (/401|invalid.?api.?key|authentication/i.test(message)) return t('main.errorAuth')
-  if (/403|permission|forbidden/i.test(message)) return t('main.errorPermission')
-  if (/429|quota|rate.?limit/i.test(message)) return t('main.errorQuota')
-  if (/[\u3400-\u9fff]/.test(message)) return message
-  return fallback
+  return readable(message, /401|invalid.?api.?key|authentication/i.test(message) ? t('main.errorAuth')
+    : /403|permission|forbidden/i.test(message) ? t('main.errorPermission')
+      : /429|quota|rate.?limit/i.test(message) ? t('main.errorQuota') : fallback)
 }
 
 const clearReadErrors = () => {

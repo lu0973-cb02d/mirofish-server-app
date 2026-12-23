@@ -1,4 +1,4 @@
-import i18n from '../i18n'
+import i18n, { localize } from '../i18n'
 
 const API_ROOT = '/studio-api'
 
@@ -29,7 +29,7 @@ async function request(path, { method = 'GET', body, signal, timeout = 30000 } =
     })
     let envelope
     try {
-      envelope = await response.json()
+      envelope = localize(await response.json())
     } catch {
       throw new Error(i18n.global.t('studio.apiInvalidResponse'))
     }

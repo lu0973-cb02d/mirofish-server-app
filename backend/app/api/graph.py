@@ -107,7 +107,7 @@ def _provider_reference(error: Exception) -> str:
     if not isinstance(status, int):
         return ""
     request_id = re.sub(r"[^a-zA-Z0-9._:-]", "", str(request_id or ""))[:128]
-    return f"（HTTP {status}{'，请求编号 ' + request_id if request_id else ''}）"
+    return f"（HTTP {status}，请求编号 {request_id}）" if request_id else f"（HTTP {status}）"
 
 
 @graph_bp.route('/ontology/generate', methods=['POST'])

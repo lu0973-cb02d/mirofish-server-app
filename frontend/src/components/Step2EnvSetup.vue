@@ -731,10 +731,7 @@ const updateProgress = (data) => {
   if (data.task_id) taskId.value = data.task_id
   const detail = data.progress_detail
   currentStage.value = detail?.current_stage_name || detail?.current_stage || ''
-  const stage = `${currentStage.value} ${data.message || ''}`
-  if (/copying_scripts|准备模拟脚本|完成准备/.test(stage)) phase.value = 3
-  else if (/generating_config|生成模拟配置|生成.*配置/.test(stage)) phase.value = 2
-  else if (/generating_profiles|生成人设|生成.*角色|生成Agent/.test(stage)) phase.value = 1
+  phase.value = { generating_profiles: 1, generating_config: 2 }[detail?.current_stage] ?? phase.value
   if (detail?.item_description) logOnce(t('step2.stageDetail', { stage: detail.current_stage_name || t('step2.stageFallback'), detail: detail.item_description }))
   else if (data.message) logOnce(data.message)
 }

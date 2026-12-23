@@ -202,6 +202,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { readable } from '../i18n'
 import { createSimulation } from '../api/simulation'
 
 const { t } = useI18n()
@@ -253,10 +254,10 @@ const handleEnterEnvSetup = async () => {
         params: { simulationId: res.data.simulation_id }
       })
     } else {
-      creationError.value = typeof res.error === 'string' && /[\u3400-\u9fff]/.test(res.error) ? res.error : t('step1.createNoResult')
+      creationError.value = t('step1.createNoResult')
     }
   } catch (err) {
-    creationError.value = err.response ? (/[\u3400-\u9fff]/.test(err.message || '') ? err.message : t('step1.createFailed')) : t('step1.createIncomplete')
+    creationError.value = err.response ? readable(err.message, t('step1.createFailed')) : t('step1.createIncomplete')
   } finally {
     creatingSimulation.value = false
   }
