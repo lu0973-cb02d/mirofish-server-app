@@ -56,3 +56,26 @@ jobs:
           npm ci --prefix mobile
           npm --prefix mobile test
           npm --prefix mobile run build
+
+  # The Windows release runs the same tests. Finding a failure there is too late.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install locked backend dependencies
+        run: uv sync --project backend --frozen
+
+      - name: Run backend tests
+        run: uv run --project backend --frozen python -m pytest -q
