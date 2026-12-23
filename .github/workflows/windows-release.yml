@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to update
+        description: Release tag to build and publish
         required: true
         default: desktop-v2.1.0
       publish:
-        description: Upload installers and publish the release
+        description: Publish the release. Otherwise the selected branch is only built and tested
         type: boolean
         required: true
-        default: true
+        default: false
   push:
     tags:
       # 桌面端单独用一套标签，避免手机版等其他发布误触发 Windows 打包
@@ -30,10 +30,11 @@ jobs:
     timeout-minutes: 120
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ env.PUBLISH == 'true' && env.RELEASE_TAG || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -87,7 +88,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content 'desktop/package.json' -Raw | ConvertFrom-Json).version
-          if ($env:RELEASE_TAG -ne "desktop-v$version") { throw "Release tag and package version differ" }
+          if ($env:PUBLISH -eq 'true' -and $env:RELEASE_TAG -ne "desktop-v$version") { throw "Release tag and package version differ" }
           foreach ($variant in @('panel','full')) {
             foreach ($notice in @('LICENSE-AGPL-3.0.txt','NOTICE.md')) {
               if (!(Test-Path "dist-installers/$variant/win-unpacked/resources/$notice")) { throw "Missing license notice: $variant/$notice" }
@@ -126,7 +127,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload and publish release
-        if: github.event_name == 'push' || inputs.publish
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
