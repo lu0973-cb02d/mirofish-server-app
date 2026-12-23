@@ -240,6 +240,11 @@ def normalize_base_url(value: Any) -> str:
         raise ConfigError("请填写 http:// 或 https:// 开头的接口地址，不要包含账户、密码、查询参数或片段。") from None
 
 
+def runs_here(base_url: str) -> bool:
+    """A model server on this very machine. It usually takes no key."""
+    return urlsplit(base_url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 def require_new_key_for_new_endpoint(saved_url: Any, new_url: Any) -> None:
     """A saved key only ever goes to the scheme, host and port it was saved for."""
     def endpoint(value):
@@ -735,25 +740,37 @@ class ConfigStore:
         result.update(key_enc=keys[0]["key_enc"] if keys else "", key_hint=keys[0]["key_hint"] if keys else "")
         return result
 
+    @staticmethod
+    def _ready(item: dict | None, kind: str) -> bool:
+        """Switched on, complete, and with what it takes to sign in."""
+        if not item or not item["enabled"]:
+            return False
+        if kind == "zep":
+            return bool(item["key_enc"])
+        if item.get("provider") == "vertex":
+            return bool(item["model"]) and any(key["enabled"] for key in item["keys"])
+        return bool(item["model"] and (item["key_enc"] or runs_here(item["base_url"])))
+
     def _save_item(self, payload: Any, kind: str) -> dict:
         if not isinstance(payload, dict):
             raise ConfigError("配置内容格式不正确。")
         with self._locked():
             data = self._load()
             existing = self._find(data, kind, payload["id"]) if payload.get("id") else None
+            was_ready = self._ready(existing, kind)
             item = self._prepare(payload, kind, existing)
             if existing is not None:
                 data[kind][data[kind].index(existing)] = item
             else:
                 data[kind].append(item)
-            usable = existing is None and item["enabled"]
+            # With nothing selected, what has just become usable is put to use. Otherwise the user selects.
+            now_ready = self._ready(item, kind) and not was_ready
             if kind == "models":
-                # A new model only joins an order when the user puts it there, or when there is nothing to use yet.
                 self._sync_active(data)
-                if usable and item["model"] and not data["routing"]["default"]:
+                if now_ready and not data["routing"]["default"]:
                     data["routing"]["default"] = [{"source": item["id"], "model": ""}]
                     self._sync_active(data)
-            elif usable and item["key_enc"] and not data["active_zep_id"]:
+            elif now_ready and not data["active_zep_id"]:
                 data["active_zep_id"] = item["id"]
             # Disabling an active Zep profile must never silently select another key.
             elif not item["enabled"] and data["active_zep_id"] == item["id"]:

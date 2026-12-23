@@ -15,7 +15,7 @@ const META = 'chat-meta:' + rid, THREADS = 'chat:' + rid
 const meta = readCache(META)                    // 先用上次的角色名单，打开即显示
 const sid = ref(meta?.sid || '')
 const profiles = ref(meta?.profiles || [])
-const envAlive = ref(null)
+const envAlive = ref(null) // null：还在查；undefined：没查到。只有明确关了才拦着
 const idle = ref(null)                   // 空闲多少分钟后自动结束采访
 const used = ref(['twitter', 'reddit'])
 const closing = ref(false)
@@ -62,7 +62,7 @@ onMounted(async () => {
       post('/api/simulation/env-status', { simulation_id: sid.value }).catch(() => null),
       get(`/api/simulation/${sid.value}/run-status`).catch(() => null)])
     if (p?.profiles) { profiles.value = p.profiles; writeCache(META, { sid: sid.value, profiles: p.profiles }) }
-    envAlive.value = !!env?.env_alive
+    envAlive.value = env ? !!env.env_alive : undefined
     idle.value = env?.idle_minutes ?? null
     used.value = platformsOf(run)
   } catch (e) { toast(e.message, 'bad') }
@@ -201,10 +201,10 @@ async function answer(t, id) {
           <h3>和谁对话</h3>
           <div class="pick-list">
             <button class="row" :class="{ on: target === 'report' }" @click="choose('report')"><span class="av">报</span><span class="who-t"><b>报告助手</b><small>查阅推演记录和知识图谱来回答</small></span></button>
-            <button class="row" :class="{ on: target === 'survey' }" :disabled="!envAlive && !threads.survey?.length" @click="choose('survey')"><span class="av alt">问</span><span class="who-t"><b>发问卷</b><small>同一个问题发给多个角色</small></span></button>
+            <button class="row" :class="{ on: target === 'survey' }" :disabled="envAlive === false && !threads.survey?.length" @click="choose('survey')"><span class="av alt">问</span><span class="who-t"><b>发问卷</b><small>同一个问题发给多个角色</small></span></button>
             <div class="lbl sec">角色 · {{ profiles.length }} 个{{ envAlive === false ? ' · 采访环境已关闭' : envAlive === null ? ' · 正在检查采访环境' : '' }}</div>
             <input v-if="profiles.length > 6" v-model="q" class="search" placeholder="搜索名字或职业" autocomplete="off">
-            <button v-for="r in roles" :key="r.i" class="row" :class="{ on: target === r.i }" :disabled="!envAlive && !threads[r.i]?.length" @click="choose(r.i)">
+            <button v-for="r in roles" :key="r.i" class="row" :class="{ on: target === r.i }" :disabled="envAlive === false && !threads[r.i]?.length" @click="choose(r.i)">
               <span class="av">{{ initial(r.name) }}</span><span class="who-t"><b>{{ r.name }}</b><small v-if="r.role">{{ r.role }}</small></span>
             </button>
             <p v-if="!roles.length" class="muted">{{ profiles.length ? '没有找到匹配的角色' : '还没有读到角色名单' }}</p>

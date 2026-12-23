@@ -716,6 +716,7 @@ const submitSurvey = async () => {
   } catch (err) {
     surveyError.value = `采访请求未完成：${(err.message || '暂时无法连接采访环境').replace(/。$/, '')}。已收到的结果仍会保留。`
     addLog(t('log.surveySendFailed', { error: err.message }))
+    checkEnv()
   } finally {
     isSurveying.value = false
   }

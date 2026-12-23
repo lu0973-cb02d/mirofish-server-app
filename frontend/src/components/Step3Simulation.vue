@@ -746,6 +746,7 @@ onUnmounted(() => {
 .notice-retry { background:none; border:1px solid currentColor; border-radius:5px; padding:3px 10px; color:inherit; white-space:nowrap; cursor:pointer; }
 .run-hints { padding:8px 24px; background:#fffaf0; border-bottom:1px solid #efe2c0; color:#75571e; font-size:13px; line-height:1.7; }
 .run-hints p { margin:0; }
+.run-hints .notice-retry { margin:6px 0 2px; }
 .run-detail { padding:8px 24px; border-bottom:1px solid #EAEAEA; font-size:12px; color:#666; }
 .run-detail summary { cursor:pointer; }
 .run-detail pre { max-height:160px; overflow:auto; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }

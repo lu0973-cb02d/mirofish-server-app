@@ -125,6 +125,31 @@ def test_the_first_usable_connection_is_put_to_use(store):
     assert (selected["model"]["id"], selected["zep"]["id"]) == (model["id"], zep["id"])
 
 
+@pytest.mark.parametrize("draft, completed", [
+    ({"key": ""}, {"key": "later-fixture-key"}),
+    ({"model": ""}, {"model": "chat-test"}),
+    ({"enabled": False}, {"enabled": True}),
+    ({"provider": "vertex", "model": "gemini-test", "key": ""}, {"add_keys": ["later-fixture-key"]}),
+])
+def test_an_entry_is_put_to_use_once_it_is_complete(store, draft, completed):
+    unfinished = store.save_model(model_payload(**draft))
+    assert store.public()["active_model_id"] == ""
+    store.save_model({**{name: unfinished[name] for name in ("id", "name", "base_url", "model", "enabled", "provider")},
+                      **completed})
+    assert store.public()["active_model_id"] == unfinished["id"]
+
+
+def test_a_complete_entry_overtakes_unfinished_ones_and_editing_selects_nothing(store):
+    store.save_model(model_payload(key=""))
+    local = store.save_model(model_payload(name="local", base_url="http://127.0.0.1:11434/v1", key=""))
+    assert store.public()["active_model_id"] == local["id"]
+    store.save_zep({"name": "empty"})
+    used, spare = (store.save_zep({"name": name, "key": f"{name}-fixture-key"}) for name in ("used", "spare"))
+    store.save_zep({"id": used["id"], "enabled": False})
+    store.save_zep({"id": spare["id"], "name": "renamed"})
+    assert store.public()["active_zep_id"] == ""
+
+
 def test_activation_deletion_and_candidate_order(store):
     blank = store.save_model(model_payload(model="", key=""))
     with pytest.raises(ConfigError, match="模型"):

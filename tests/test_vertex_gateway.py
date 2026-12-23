@@ -653,7 +653,8 @@ def api(env, path, method="GET", body=None):
 
 
 def test_server_vertex_save_discover_test_and_status(app_client, monkeypatch):
-    app_client.store.save_model({"name": "first", "base_url": "https://example.invalid/v1", "model": "m"})
+    app_client.store.save_model({"name": "first", "base_url": "https://example.invalid/v1", "model": "m",
+                                 "key": "first-fixture-key"})
     saved = api(app_client, "/studio-api/models", "POST", vertex_payload()).get_json()["data"]
     assert saved["provider"] == "vertex" and len(saved["keys"]) == 2
     assert app_client.engine.synced >= 1

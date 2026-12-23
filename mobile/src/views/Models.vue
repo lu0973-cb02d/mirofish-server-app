@@ -126,14 +126,7 @@ async function save() {
   if (!vertexModelOk.value) { toast('Vertex 只能使用 gemini- 开头的模型', 'bad'); return }
   busy.value = 'save'
   try {
-    const item = await post('/studio-api/models', body()); editing.value = null
-    // 第一个来源自动排进默认顺序，省得再去排
-    const before = saved.value ? JSON.parse(saved.value) : { default: [], tasks: {} }
-    if (item?.id && item.enabled && !before.default.length) {
-      const b = { default: [{ source: item.id, model: '' }] }
-      for (const [id, list] of Object.entries(before.tasks || {})) if (list?.length) b[id] = list
-      await post('/studio-api/routing', b).catch(() => {})
-    }
+    await post('/studio-api/models', body()); editing.value = null
     toast('已保存'); load(true)
   }
   catch (e) { toast(e.message, 'bad') } finally { busy.value = '' }

@@ -10,10 +10,11 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 import psutil
+
+from .config_store import runs_here
 
 # Model name the engine sends; the router ignores it and uses the configured order.
 ROUTER_MODEL_LABEL = "mirofish-auto"
@@ -249,8 +250,7 @@ class EngineManager:
         if not model.get("model"):
             raise EngineError("请先在模型预设中选择一个模型。")
         if not model.get("key"):
-            host = urlsplit(model["base_url"]).hostname
-            if host not in {"localhost", "127.0.0.1", "::1"}:
+            if not runs_here(model["base_url"]):
                 raise EngineError("当前模型预设缺少 API Key，请先填写并保存。")
             model["key"] = "local-no-key"
         return model
