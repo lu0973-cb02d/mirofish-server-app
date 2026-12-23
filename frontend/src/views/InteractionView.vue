@@ -51,7 +51,9 @@
 
       <!-- Right Panel: Step5 深度互动 -->
       <div class="panel-wrapper right" :style="rightPanelStyle">
+        <!-- 换一份报告就重建，等回答时切走也不会把对话记到另一份报告下 -->
         <Step5Interaction
+          :key="currentReportId"
           :reportId="currentReportId"
           :simulationId="simulationId"
           :systemLogs="systemLogs"

@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag to update
         required: true
-        default: v1.1.0
+        default: desktop-v2.1.0
       publish:
         description: Upload installers and publish the release
         type: boolean
@@ -14,7 +14,8 @@ on:
         default: true
   push:
     tags:
-      - 'v*'
+      # 桌面端单独用一套标签，避免手机版等其他发布误触发 Windows 打包
+      - 'desktop-v*'
 
 permissions:
   contents: write
@@ -86,7 +87,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content 'desktop/package.json' -Raw | ConvertFrom-Json).version
-          if ($env:RELEASE_TAG -ne "v$version") { throw "Release tag and package version differ" }
+          if ($env:RELEASE_TAG -ne "desktop-v$version") { throw "Release tag and package version differ" }
           foreach ($variant in @('panel','full')) {
             foreach ($notice in @('LICENSE-AGPL-3.0.txt','NOTICE.md')) {
               if (!(Test-Path "dist-installers/$variant/win-unpacked/resources/$notice")) { throw "Missing license notice: $variant/$notice" }

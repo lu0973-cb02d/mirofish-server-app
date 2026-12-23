@@ -2,7 +2,8 @@
 import Operations from '../components/Operations.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { get, post, logout, session } from '../api.js'
+import { get, post, logout, session, alerts, alertsEnabled, setAlertsEnabled } from '../api.js'
+import { versionNotice } from '../compat.js'
 import { ui, applyTheme, toast, confirmSheet, tick, fmtTime } from '../ui.js'
 import Seg from '../components/Seg.vue'
 
@@ -13,6 +14,18 @@ const themeModel = computed({ get: () => ui.theme, set: v => applyTheme(v) })
 
 async function load() { try { status.value = await get('/studio-api/status') } catch (e) { toast(e.message, 'bad') } }
 onMounted(load)
+const appVersion = __APP_VERSION__
+const notice = computed(() => versionNotice(status.value, appVersion))
+
+const alertsOn = ref(false)
+onMounted(async () => { if (alerts) alertsOn.value = await alertsEnabled() })
+async function toggleAlerts() {
+  alertsOn.value = !alertsOn.value
+  try {
+    await setAlertsEnabled(alertsOn.value)
+    if (alertsOn.value && !(await alerts.permission()).granted) toast('还没有通知权限，请到系统设置里允许 MiroFish 发通知', 'bad')
+  } catch (e) { toast(e.message, 'bad') }
+}
 
 const engineText = computed(() => {
   const e = status.value?.engine
@@ -41,6 +54,14 @@ async function signOut() {
 
     <div class="section-t" style="margin-top:4px">外观</div>
     <Seg v-model="themeModel" :options="[{ value: 'system', label: '跟随系统' }, { value: 'light', label: '白天' }, { value: 'dark', label: '黑夜' }]" />
+
+    <template v-if="alerts">
+      <div class="section-t">提醒</div>
+      <div class="group">
+        <button class="row" role="switch" :aria-checked="alertsOn" @click="toggleAlerts">
+          <div class="t"><b>推演提醒</b><span>准备好、推演结束、报告写好、出错时发通知</span></div><span class="pill" :class="alertsOn ? 'ok' : 'idle'">{{ alertsOn ? '已开' : '已关' }}</span></button>
+      </div>
+    </template>
 
     <div class="section-t">推演用的服务</div>
     <div class="group">
@@ -71,6 +92,8 @@ async function signOut() {
       <div class="row" style="cursor:default"><div class="t"><b>服务器</b><span class="num">{{ session.server.replace('https://', '') }}</span></div></div>
       <button class="row" @click="signOut"><div class="t" style="color:var(--bad)"><b>退出登录</b></div></button>
     </div>
-    <p class="lbl" style="margin-top:12px">密钥只保存在服务器上，手机里不保存，页面上也不会显示原文。版本 {{ status?.version || '' }}</p>
+    <p class="lbl" style="margin-top:12px">密钥只保存在服务器上，手机里不保存，页面上也不会显示原文。</p>
+    <p class="lbl num">App 版本 {{ appVersion }} · 服务端版本 {{ status?.version || '未知' }}</p>
+    <p v-if="notice" class="err">{{ notice.text }}</p>
   </main>
 </template>

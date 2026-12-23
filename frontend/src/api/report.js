@@ -17,6 +17,14 @@ export const getReportStatus = (reportId) => {
 }
 
 /**
+ * 获取某次推演当前的报告（没有时 404）
+ * @param {string} simulationId
+ */
+export const getReportBySimulation = (simulationId) => {
+  return service.get(`/api/report/by-simulation/${simulationId}`)
+}
+
+/**
  * 获取 Agent 日志（增量）
  * @param {string} reportId
  * @param {number} fromLine - 从第几行开始获取
@@ -48,4 +56,27 @@ export const getReport = (reportId) => {
  */
 export const chatWithReport = (data) => {
   return service.post('/api/report/chat', data)
+}
+
+/**
+ * 这份报告下的全部对话：{ threads: { report: [消息…], survey: [消息…], 'agent-3': [消息…] } }
+ * @param {string} reportId
+ */
+export const getChats = (reportId) => {
+  return service.get(`/api/report/${reportId}/chats`)
+}
+
+/**
+ * 追加消息，重复的 id 会忽略
+ * @param {string} reportId
+ * @param {string} thread - report、survey 或 agent-<编号>
+ * @param {Array} messages - [{ id, role, content, time }]
+ */
+export const addChatMessages = (reportId, thread, messages) => {
+  return service.post(`/api/report/${reportId}/chats/${thread}`, { messages })
+}
+
+/** 清空一组对话 */
+export const clearChatThread = (reportId, thread) => {
+  return service.delete(`/api/report/${reportId}/chats/${thread}`)
 }

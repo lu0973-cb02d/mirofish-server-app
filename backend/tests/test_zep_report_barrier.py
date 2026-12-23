@@ -1,167 +1,25 @@
+"""A report starts only when the run is over and its graph is complete, and keeps the graph to itself."""
+
 from types import SimpleNamespace
 
 import pytest
-from flask import Flask
 
-from app.api import graph as graph_api
-from app.api import report as report_api
-from app.api import simulation as simulation_api
 from app.models.project import ProjectStatus
-from app.services.simulation_manager import SimulationStatus
+from app.services import graph_jobs
+from app.services import report_jobs as jobs
+from app.services.report_agent import ReportStatus
 from app.services.simulation_runner import RunnerStatus
-from app.utils.zep_lifecycle import (
-    get_graph_readers,
-    unregister_graph_reader,
-)
+from app.utils.errors import Refused
+from app.utils.zep_lifecycle import get_graph_readers, unregister_graph_reader
 
 
-def _json_result(result):
-    if isinstance(result, tuple):
-        response, status = result
-    else:
-        response, status = result, result.status_code
-    return response.get_json(), status
-
-
-def test_report_generation_waits_for_zep_ingestion(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
-    monkeypatch.setattr(
-        report_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ReportManager,
-        "get_report_by_simulation",
-        classmethod(lambda _cls, _simulation_id: None),
-    )
-    monkeypatch.setattr(
-        report_api.SimulationRunner,
-        "get_run_state",
-        classmethod(
-            lambda _cls, _simulation_id: SimpleNamespace(
-                runner_status=RunnerStatus.STOPPING
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
-        "get_updater",
-        classmethod(lambda _cls, _simulation_id: object()),
-    )
-
-    app = Flask(__name__)
-    with app.test_request_context(
-        "/api/report/generate",
-        method="POST",
-        json={"simulation_id": "sim-1"},
-    ):
-        body, status = _json_result(report_api.generate_report())
-
-    assert status == 409
-    assert body["ingestion_pending"] is True
-
-
-def test_active_rerun_does_not_return_a_stale_completed_report(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
-    monkeypatch.setattr(
-        report_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ReportManager,
-        "get_report_by_simulation",
-        classmethod(
-            lambda _cls, _simulation_id: SimpleNamespace(
-                report_id="old-report",
-                status=report_api.ReportStatus.COMPLETED,
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.SimulationRunner,
-        "get_run_state",
-        classmethod(
-            lambda _cls, _simulation_id: SimpleNamespace(
-                runner_status=RunnerStatus.STOPPING
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
-        "get_updater",
-        classmethod(lambda _cls, _simulation_id: object()),
-    )
-
-    app = Flask(__name__)
-    with app.test_request_context(
-        "/api/report/generate",
-        method="POST",
-        json={"simulation_id": "sim-1"},
-    ):
-        body, status = _json_result(report_api.generate_report())
-
-    assert status == 409
-    assert body["ingestion_pending"] is True
-
-
-def test_failed_ingestion_cannot_generate_a_report_after_restart(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
-    monkeypatch.setattr(
-        report_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.SimulationRunner,
-        "get_run_state",
-        classmethod(
-            lambda _cls, _simulation_id: SimpleNamespace(
-                runner_status=RunnerStatus.FAILED
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
-        "get_updater",
-        classmethod(lambda _cls, _simulation_id: None),
-    )
-
-    app = Flask(__name__)
-    with app.test_request_context(
-        "/api/report/generate",
-        method="POST",
-        json={"simulation_id": "sim-1"},
-    ):
-        body, status = _json_result(report_api.generate_report())
-
-    assert status == 409
-    assert "successfully completed" in body["error"]
-
-
-def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
-    simulation = SimpleNamespace(
-        simulation_id="sim-1",
-        project_id="proj-1",
-        graph_id="graph-1",
-        status=SimulationStatus.READY,
-    )
-    project = SimpleNamespace(
-        project_id="proj-1",
-        graph_id="graph-1",
-        status=ProjectStatus.GRAPH_COMPLETED,
-        simulation_requirement="mock requirement",
-    )
-    run_state = SimpleNamespace(runner_status=RunnerStatus.COMPLETED)
-    worker_targets = []
-    runner_calls = []
+@pytest.fixture
+def case(monkeypatch):
+    """A finished run without a report. The background thread is parked instead of started."""
+    case = SimpleNamespace(
+        simulation=SimpleNamespace(simulation_id="sim-1", project_id="proj-1", graph_id="graph-1"),
+        project=SimpleNamespace(graph_id="graph-1", status=ProjectStatus.GRAPH_COMPLETED, simulation_requirement="问题"),
+        run=SimpleNamespace(runner_status=RunnerStatus.COMPLETED), updater=None, report=None, parked=[], written=[])
 
     class Tasks:
         def list_tasks(self, **_kwargs):
@@ -170,22 +28,7 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
         def create_task(self, **_kwargs):
             return "task-1"
 
-        def update_task(self, *_args, **_kwargs):
-            pass
-
-        def complete_task(self, *_args, **_kwargs):
-            pass
-
-        def fail_task(self, *_args, **_kwargs):
-            pass
-
-    class ParkedThread:
-        def __init__(self, *, target, daemon):
-            assert daemon is True
-            self.target = target
-
-        def start(self):
-            worker_targets.append(self.target)
+        update_task = complete_task = fail_task = lambda self, *_args, **_kwargs: None
 
     class Agent:
         def __init__(self, **_kwargs):
@@ -193,108 +36,76 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
 
         def generate_report(self, *, progress_callback, report_id):
             progress_callback("mock", 100, "done")
-            return SimpleNamespace(
-                report_id=report_id,
-                status=report_api.ReportStatus.COMPLETED,
-                error=None,
-            )
+            case.written.append(report_id)
+            return SimpleNamespace(report_id=report_id, status=ReportStatus.COMPLETED, error=None)
 
-    monkeypatch.setattr(
-        report_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
-        ),
-    )
-    monkeypatch.setattr(
-        simulation_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
-        ),
-    )
-    monkeypatch.setattr(
-        report_api.ProjectManager,
-        "get_project",
-        classmethod(lambda _cls, _project_id: project),
-    )
-    monkeypatch.setattr(
-        report_api.SimulationRunner,
-        "get_run_state",
-        classmethod(lambda _cls, _simulation_id: run_state),
-    )
-    monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
-        "get_updater",
-        classmethod(lambda _cls, _simulation_id: None),
-    )
-    monkeypatch.setattr(
-        report_api.ReportManager,
-        "get_report_by_simulation",
-        classmethod(lambda _cls, _simulation_id: None),
-    )
-    monkeypatch.setattr(
-        report_api.ReportManager,
-        "save_report",
-        classmethod(lambda _cls, _report: None),
-    )
-    monkeypatch.setattr(report_api, "TaskManager", Tasks)
-    monkeypatch.setattr(report_api, "ReportAgent", Agent)
-    monkeypatch.setattr(report_api.threading, "Thread", ParkedThread)
-    monkeypatch.setattr(
-        simulation_api.SimulationRunner,
-        "start_simulation",
-        classmethod(
-            lambda _cls, **_kwargs: runner_calls.append(True)
-        ),
-    )
-    monkeypatch.setattr(
-        graph_api.ZepGraphMemoryManager,
-        "get_simulation_ids_for_graph",
-        classmethod(lambda _cls, _graph_id: []),
-    )
-    monkeypatch.setattr(
-        graph_api,
-        "SimulationManager",
-        lambda: SimpleNamespace(list_simulations=lambda: []),
-    )
+    monkeypatch.setattr(jobs, "SimulationManager", lambda: SimpleNamespace(get_simulation=lambda _id: case.simulation))
+    monkeypatch.setattr(jobs.ProjectManager, "get_project", lambda _id: case.project)
+    monkeypatch.setattr(jobs.SimulationRunner, "get_run_state", lambda _id: case.run)
+    monkeypatch.setattr(jobs.ZepGraphMemoryManager, "get_updater", lambda _id: case.updater)
+    monkeypatch.setattr(jobs.ReportManager, "get_report_by_simulation", lambda _id: case.report)
+    monkeypatch.setattr(jobs.ReportManager, "save_report", lambda _report: None)
+    monkeypatch.setattr(jobs, "TaskManager", Tasks)
+    monkeypatch.setattr(jobs, "ReportAgent", Agent)
+    monkeypatch.setattr(jobs.threading, "Thread", lambda target, args, **_options: SimpleNamespace(
+        start=lambda: case.parked.append(lambda: target(*args))))
+    yield case
+    for reader in get_graph_readers("graph-1"):
+        unregister_graph_reader("graph-1", reader)
 
-    app = Flask(__name__)
-    report_id = None
-    try:
-        with app.test_request_context(
-            "/api/report/generate",
-            method="POST",
-            json={"simulation_id": "sim-1"},
-        ):
-            body, status = _json_result(report_api.generate_report())
-        assert status == 200
-        report_id = body["data"]["report_id"]
-        assert get_graph_readers("graph-1") == [report_id]
-        assert len(worker_targets) == 1
 
-        with app.test_request_context(
-            "/api/simulation/start",
-            method="POST",
-            json={
-                "simulation_id": "sim-1",
-                "enable_graph_memory_update": True,
-            },
-        ):
-            start_body, start_status = _json_result(
-                simulation_api.start_simulation()
-            )
-        assert start_status == 409
-        assert start_body["active_reports"] == [report_id]
-        assert runner_calls == []
+@pytest.mark.parametrize("report", [None, SimpleNamespace(report_id="old", status=ReportStatus.COMPLETED)])
+@pytest.mark.parametrize("status", [RunnerStatus.RUNNING, RunnerStatus.STOPPING, RunnerStatus.COMPLETED])
+def test_a_report_waits_until_the_run_is_in_the_graph(case, status, report):
+    case.run.runner_status, case.updater, case.report = status, object(), report
+    with pytest.raises(Refused) as refused:
+        jobs.start_report("sim-1")
+    assert refused.value.status == 409 and refused.value.details == {"ingestion_pending": True}
+    assert not case.parked
 
-        with pytest.raises(graph_api.GraphInUseError, match=f"report:{report_id}"):
-            graph_api._delete_cloud_graph_if_present("graph-1")
 
-        # Let the parked background report finish; its finally block must
-        # release the lease even if report generation fails.
-        worker_targets[0]()
-        assert get_graph_readers("graph-1") == []
-    finally:
-        if report_id:
-            unregister_graph_reader("graph-1", report_id)
+@pytest.mark.parametrize("change, message", [
+    (("run", None), "没有可用的记录"),
+    (("run", SimpleNamespace(runner_status=RunnerStatus.FAILED)), "没有可用的记录"),
+    (("run", SimpleNamespace(runner_status=RunnerStatus.RUNNING)), "推演还在进行"),
+    (("simulation", SimpleNamespace(project_id="proj-1", graph_id="graph-0")), "重建过"),
+    (("project", SimpleNamespace(graph_id="graph-1", status=ProjectStatus.GRAPH_BUILDING)), "还没有建好"),
+])
+def test_a_report_needs_records_and_their_graph(case, change, message):
+    setattr(case, *change)
+    with pytest.raises(Refused, match=message):
+        jobs.start_report("sim-1")
+    assert get_graph_readers("graph-1") == []
+
+
+def test_a_stopped_run_can_be_reported_on(case):
+    case.run.runner_status = RunnerStatus.STOPPED
+    assert jobs.start_report("sim-1")["status"] == "generating"
+
+
+def test_the_graph_cannot_be_deleted_while_a_report_reads_it(case, monkeypatch):
+    monkeypatch.setattr(graph_jobs, "active_preparation", lambda **_owner: None)
+    monkeypatch.setattr(graph_jobs, "SimulationManager", lambda: SimpleNamespace(list_simulations=lambda _project: []))
+    case.project.project_id = "proj-1"
+
+    report_id = jobs.start_report("sim-1")["report_id"]
+    assert get_graph_readers("graph-1") == [report_id]
+    with pytest.raises(Refused, match="正在写报告"):
+        graph_jobs.reset_graph("proj-1")
+
+    case.parked[0]()  # the report is written
+    assert case.written == [report_id] and get_graph_readers("graph-1") == []
+
+
+def test_a_report_that_blows_up_still_releases_the_graph(case, monkeypatch):
+    monkeypatch.setattr(jobs, "ReportAgent", lambda **_options: 1 / 0)
+    jobs.start_report("sim-1")
+    case.parked[0]()
+    assert get_graph_readers("graph-1") == []
+
+
+def test_a_failed_report_is_continued_but_not_on_another_graph(case):
+    case.report = SimpleNamespace(report_id="half", status=ReportStatus.FAILED, graph_id="graph-1")
+    assert jobs.start_report("sim-1")["report_id"] == "half"
+    case.report.graph_id = "graph-0"
+    assert jobs.start_report("sim-1")["report_id"] != "half"

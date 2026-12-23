@@ -4,18 +4,56 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 import psutil
 
+from .config_store import runs_here
+
 # Model name the engine sends; the router ignores it and uses the configured order.
 ROUTER_MODEL_LABEL = "mirofish-auto"
+CONFIG_NOT_SYNCED = "所选配置尚未确认同步，已暂停提交新任务。请重新应用配置或重启引擎。"
+ENGINE_LOG_MAX_BYTES = 20 * 1024 * 1024
+_LOG_ROTATE_LOCK = threading.Lock()
+
+
+def rotate_engine_log(path, *, copy_truncate=False, max_bytes=ENGINE_LOG_MAX_BYTES) -> bool:
+    """Keep engine.log bounded, with two older generations (``.1`` and ``.2``).
+
+    ``copy_truncate`` is for a log the running engine still holds open: it writes
+    in append mode, so it continues at the start of the emptied file. A failed
+    rotation is skipped rather than blocking the engine or the backup loop.
+    """
+    path = Path(path)
+    first, second = path.with_name(path.name + ".1"), path.with_name(path.name + ".2")
+    with _LOG_ROTATE_LOCK:
+        try:
+            if path.stat().st_size <= max_bytes:
+                return False
+            if not copy_truncate:
+                if first.exists():
+                    os.replace(first, second)
+                os.replace(path, first)
+                return True
+            temporary = path.with_name(path.name + ".rotate.tmp")
+            try:
+                # Copy first: a full disk must not cost an older generation.
+                shutil.copyfile(path, temporary)
+                if first.exists():
+                    os.replace(first, second)
+                os.replace(temporary, first)
+                os.truncate(path, 0)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
 
 
 class EngineError(ValueError):
@@ -155,7 +193,7 @@ class EngineManager:
             if not state.get("healthy"):
                 raise EngineError("推演引擎尚未就绪，请先启动或检查引擎状态。")
             if not state.get("configuration_synced"):
-                raise ConfigApplyUncertain("所选配置尚未确认同步，已暂停提交新任务。请重新应用配置或重启引擎。")
+                raise ConfigApplyUncertain(CONFIG_NOT_SYNCED)
             return state
 
     def ensure_idle(self):
@@ -212,8 +250,7 @@ class EngineManager:
         if not model.get("model"):
             raise EngineError("请先在模型预设中选择一个模型。")
         if not model.get("key"):
-            host = urlsplit(model["base_url"]).hostname
-            if host not in {"localhost", "127.0.0.1", "::1"}:
+            if not runs_here(model["base_url"]):
                 raise EngineError("当前模型预设缺少 API Key，请先填写并保存。")
             model["key"] = "local-no-key"
         return model
@@ -266,6 +303,10 @@ class EngineManager:
             python = self._python_path()
             if not python.exists():
                 raise EngineError("缺少本地 Python 环境，请修复安装。")
+            if self.log_handle:  # left over from an engine that exited by itself
+                self.log_handle.close()
+                self.log_handle = None
+            rotate_engine_log(self.state_dir / "engine.log")
             self.log_handle = (self.state_dir / "engine.log").open("a", encoding="utf-8")
             self.process = subprocess.Popen([str(python), str(self.root / "backend/run.py")],
                 # On a server the code directory is read-only; libraries that write

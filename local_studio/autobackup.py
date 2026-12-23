@@ -12,21 +12,38 @@ from pathlib import Path
 
 import record_backup
 
+from .engine import rotate_engine_log
+
+
+DEFAULT_MAX_MB = 2048
+# The size cap never leaves fewer automatic snapshots than this.
+MIN_AUTO_ARCHIVES = 3
+
+
+def _max_bytes_from_env() -> int:
+    try:
+        megabytes = int(os.environ.get("MIROFISH_AUTOBACKUP_MAX_MB", "").strip())
+    except ValueError:
+        megabytes = DEFAULT_MAX_MB
+    return (megabytes if megabytes > 0 else DEFAULT_MAX_MB) * 1024 * 1024
+
 
 class AutoBackup:
-    """Back up changed records every 15 minutes; retain only 20 auto archives.
+    """Back up changed records every 15 minutes; retain 20 auto archives within a size cap.
 
-    Manual and pre-restore archives are never pruned. The shared record_backup
+    Only automatic archives are pruned here. The shared record_backup
     lock also covers fingerprint comparison, publishing and pruning, so another
     controller instance cannot produce a duplicate snapshot for the same state.
     """
 
-    def __init__(self, root: str | Path, interval_seconds: float = 900, retain: int = 20):
+    def __init__(self, root: str | Path, interval_seconds: float = 900, retain: int = 20,
+                 max_bytes: int | None = None):
         if interval_seconds <= 0 or type(retain) is not int or retain < 1:
             raise ValueError("自动备份间隔和保留数量必须大于零")
         self.root = Path(root).resolve()
         self.interval_seconds = float(interval_seconds)
         self.retain = retain
+        self.max_bytes = _max_bytes_from_env() if max_bytes is None else max_bytes
         self.state_file = self.root / "studio_data/autobackup_state.json"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -62,6 +79,9 @@ class AutoBackup:
     def _loop(self) -> None:
         try:
             while not self._stop.is_set():
+                # Windows cannot safely truncate under the engine; it rotates at start only.
+                if os.name != "nt":
+                    rotate_engine_log(self.root / "studio_data/engine.log", copy_truncate=True)
                 self.run_once()
                 with self._lock:
                     self._state["next_check_at"] = time.time() + self.interval_seconds
@@ -107,6 +127,13 @@ class AutoBackup:
         removed = 0
         for path in automatic[self.retain:]:
             path.unlink()
+            removed += 1
+        kept = automatic[:self.retain]
+        total = sum(path.stat().st_size for path in kept)
+        while len(kept) > MIN_AUTO_ARCHIVES and total > self.max_bytes:
+            oldest = kept.pop()
+            total -= oldest.stat().st_size
+            oldest.unlink()
             removed += 1
         return removed
 

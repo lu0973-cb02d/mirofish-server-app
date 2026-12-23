@@ -47,7 +47,8 @@ def test_revision_never_decrypts_and_ignores_unselected_or_display_only_changes(
 
 
 @pytest.mark.parametrize("change", [
-    {"base_url": "https://changed.invalid/v1"}, {"model": "different-model"},
+    # A new endpoint needs the key entered again.
+    {"base_url": "https://changed.invalid/v1", "key": "different-fixture-model-key"}, {"model": "different-model"},
     {"key": "different-fixture-model-key"},
 ])
 def test_revision_ignores_model_changes_served_live_by_the_router(selected, change):
@@ -195,7 +196,7 @@ def backend_case(selected, monkeypatch):
                                         "LLM_BASE_URL": "https://old.invalid/v1", "LLM_MODEL_NAME": "old-model",
                                         "ZEP_API_KEY": "old-zep-fixture"})
     tasks = []
-    runner = types.SimpleNamespace(register_cleanup=lambda: None, reconcile_stale_environments=lambda: [], _run_states={}, _processes={})
+    runner = types.SimpleNamespace(register_cleanup=lambda: None, recover_after_restart=lambda: [], _run_states={}, _processes={})
     for name in ("utils", "services", "models"):
         module = types.ModuleType(prefix + "." + name)
         module.__path__ = []
@@ -203,8 +204,13 @@ def backend_case(selected, monkeypatch):
     children = {
         "config": {"Config": config},
         "utils.logger": {"setup_logger": lambda *_: logger, "get_logger": lambda *_: logger},
+        "utils.errors": {"Refused": type("FixtureRefused", (Exception,), {})},
+        "utils.failures": {"explain_failure": str},
         "models.task": {"TaskManager": lambda: types.SimpleNamespace(list_tasks=lambda: tasks)},
         "services.simulation_runner": {"SimulationRunner": runner, "RunnerStatus": types.SimpleNamespace()},
+        "services.report_agent": {"ReportManager": types.SimpleNamespace(fail_interrupted=lambda: [])},
+        "services.graph_jobs": {"recover_after_restart": lambda: []},
+        "services.preparation": {"recover_after_restart": lambda: []},
         "api": {name: Blueprint(name, prefix) for name in ("graph_bp", "simulation_bp", "report_bp")},
     }
     for suffix, values in children.items():

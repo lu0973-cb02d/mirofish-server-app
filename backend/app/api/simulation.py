@@ -4,8 +4,6 @@ Step2: Zep实体读取与过滤、OASIS模拟准备与运行（全程自动化�
 """
 
 import os
-import threading
-import traceback
 from contextlib import nullcontext
 from flask import request, jsonify, send_file
 
@@ -13,32 +11,37 @@ from . import simulation_bp
 from ..config import Config
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
-from ..services.simulation_manager import SimulationManager, SimulationStatus
+from ..services.preparation import active_preparation, check_prepared, start_preparation
+from ..services.simulation_manager import PROFILE_FILES, SimulationManager, SimulationState, SimulationStatus
 from ..services.simulation_runner import (
+    ACTIVE_STATUSES,
     SimulationRunner,
     RunnerStatus,
     SimulationStopPending,
 )
-from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
+from ..services.report_agent import ReportManager
+from ..services.report_jobs import active_report_task
+from ..services.zep_graph_memory_updater import GraphWrites
+from ..utils.atomic_io import read_json, read_text
+from ..utils.simulation_scripts import activity_schedule
 from ..utils.logger import get_logger
-from ..utils.locale import t, get_locale, set_locale
+from ..utils.locale import t
 from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
-from ..models.project import ProjectManager
+from ..models.project import ProjectManager, ProjectStatus
+from ..models.task import TaskManager
 
 logger = get_logger('mirofish.api.simulation')
 
-# Serialize only submission/terminal publication for each simulation. Slow Zep
-# reads and model generation run outside this lock, after a task is registered.
-_prepare_submission_locks = {}
-_prepare_submission_locks_guard = threading.Lock()
+def _refuse(message: str, status: int = 400, **details):
+    return jsonify({"success": False, "error": message, **details}), status
 
 
 def _get_default_platform(simulation_id: str) -> str:
     """
     根据模拟配置返回默认平台
 
-    读取 SimulationState 中的 enable_twitter / enable_reddit 设置，
-    返回该模拟实际使用的平台，而非硬编码 'reddit'。
+    只跑了一个平台时就是那个平台，否则读取 SimulationState 中的
+    enable_twitter / enable_reddit 设置，而非硬编码 'reddit'。
 
     Args:
         simulation_id: 模拟ID
@@ -47,6 +50,9 @@ def _get_default_platform(simulation_id: str) -> str:
         'twitter' 或 'reddit'
     """
     try:
+        run_state = SimulationRunner.get_run_state(simulation_id)
+        if run_state and run_state.platform != "parallel":
+            return run_state.platform
         manager = SimulationManager()
         state = manager._load_simulation_state(simulation_id)
         if state:
@@ -92,108 +98,81 @@ def get_graph_entities(graph_id: str):
         entity_types: 逗号分隔的实体类型列表（可选，用于进一步过滤）
         enrich: 是否获取相关边信息（默认true）
     """
-    try:
-        if not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
-        
-        entity_types_str = request.args.get('entity_types', '')
-        entity_types = [t.strip() for t in entity_types_str.split(',') if t.strip()] if entity_types_str else None
-        enrich = request.args.get('enrich', 'true').lower() == 'true'
-        
-        logger.info(f"获取图谱实体: graph_id={graph_id}, entity_types={entity_types}, enrich={enrich}")
-        
-        reader = ZepEntityReader()
-        result = reader.filter_defined_entities(
-            graph_id=graph_id,
-            defined_entity_types=entity_types,
-            enrich_with_edges=enrich
-        )
-        
-        return jsonify({
-            "success": True,
-            "data": result.to_dict()
-        })
-        
-    except Exception as e:
-        logger.error(f"获取图谱实体失败: {str(e)}")
+    if not Config.ZEP_API_KEY:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
+            "error": t('api.zepApiKeyMissing')
         }), 500
+    
+    entity_types_str = request.args.get('entity_types', '')
+    entity_types = [t.strip() for t in entity_types_str.split(',') if t.strip()] if entity_types_str else None
+    enrich = request.args.get('enrich', 'true').lower() == 'true'
+    
+    logger.info(f"获取图谱实体: graph_id={graph_id}, entity_types={entity_types}, enrich={enrich}")
+    
+    reader = ZepEntityReader()
+    result = reader.filter_defined_entities(
+        graph_id=graph_id,
+        defined_entity_types=entity_types,
+        enrich_with_edges=enrich
+    )
+    
+    return jsonify({
+        "success": True,
+        "data": result.to_dict()
+    })
 
 
 @simulation_bp.route('/entities/<graph_id>/<entity_uuid>', methods=['GET'])
 def get_entity_detail(graph_id: str, entity_uuid: str):
     """获取单个实体的详细信息"""
-    try:
-        if not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
-        
-        reader = ZepEntityReader()
-        entity = reader.get_entity_with_context(graph_id, entity_uuid)
-        
-        if not entity:
-            return jsonify({
-                "success": False,
-                "error": t('api.entityNotFound', id=entity_uuid)
-            }), 404
-        
-        return jsonify({
-            "success": True,
-            "data": entity.to_dict()
-        })
-        
-    except Exception as e:
-        logger.error(f"获取实体详情失败: {str(e)}")
+    if not Config.ZEP_API_KEY:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
+            "error": t('api.zepApiKeyMissing')
         }), 500
+    
+    reader = ZepEntityReader()
+    entity = reader.get_entity_with_context(graph_id, entity_uuid)
+    
+    if not entity:
+        return jsonify({
+            "success": False,
+            "error": t('api.entityNotFound', id=entity_uuid)
+        }), 404
+    
+    return jsonify({
+        "success": True,
+        "data": entity.to_dict()
+    })
 
 
 @simulation_bp.route('/entities/<graph_id>/by-type/<entity_type>', methods=['GET'])
 def get_entities_by_type(graph_id: str, entity_type: str):
     """获取指定类型的所有实体"""
-    try:
-        if not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
-        
-        enrich = request.args.get('enrich', 'true').lower() == 'true'
-        
-        reader = ZepEntityReader()
-        entities = reader.get_entities_by_type(
-            graph_id=graph_id,
-            entity_type=entity_type,
-            enrich_with_edges=enrich
-        )
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "entity_type": entity_type,
-                "count": len(entities),
-                "entities": [e.to_dict() for e in entities]
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"获取实体失败: {str(e)}")
+    if not Config.ZEP_API_KEY:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
+            "error": t('api.zepApiKeyMissing')
         }), 500
+    
+    enrich = request.args.get('enrich', 'true').lower() == 'true'
+    
+    reader = ZepEntityReader()
+    entities = reader.get_entities_by_type(
+        graph_id=graph_id,
+        entity_type=entity_type,
+        enrich_with_edges=enrich
+    )
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "entity_type": entity_type,
+            "count": len(entities),
+            "entities": [e.to_dict() for e in entities]
+        }
+    })
 
 
 # ============== 模拟管理接口 ==============
@@ -201,691 +180,175 @@ def get_entities_by_type(graph_id: str, entity_type: str):
 @simulation_bp.route('/create', methods=['POST'])
 def create_simulation():
     """
-    创建新的模拟
-    
-    注意：max_rounds等参数由LLM智能生成，无需手动设置
-    
+    新建一场推演
+
     请求（JSON）：
         {
-            "project_id": "proj_xxxx",      // 必填
-            "graph_id": "mirofish_xxxx",    // 可选，如不提供则从project获取
+            "project_id": "proj_xxxx",      // 必填，图谱要已经建好
+            "graph_id": "mirofish_xxxx",    // 可选，用来确认页面上的图谱还是当前这一份
             "enable_twitter": true,          // 可选，默认true
             "enable_reddit": true            // 可选，默认true
         }
-    
-    返回：
-        {
-            "success": true,
-            "data": {
-                "simulation_id": "sim_xxxx",
-                "project_id": "proj_xxxx",
-                "graph_id": "mirofish_xxxx",
-                "status": "created",
-                "enable_twitter": true,
-                "enable_reddit": true,
-                "created_at": "2025-12-01T10:00:00"
-            }
-        }
+
+    返回推演状态。同一个项目正在准备一场平台相同的推演时，直接返回那一场。
     """
-    try:
-        data = request.get_json() or {}
-        
-        project_id = data.get('project_id')
-        if not project_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireProjectId')
-            }), 400
-        
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    project_id = data.get('project_id')
+    if not project_id:
+        return _refuse(t('api.requireProjectId'))
+    twitter, reddit = data.get('enable_twitter', True), data.get('enable_reddit', True)
+    if not isinstance(twitter, bool) or not isinstance(reddit, bool) or not (twitter or reddit):
+        return _refuse("请至少选择一个平台。")
+    # 图谱建好后自动准备时也在这把锁里建推演，不会各建一场
+    with ProjectManager.lock(project_id):
         project = ProjectManager.get_project(project_id)
         if not project:
-            return jsonify({
-                "success": False,
-                "error": t('api.projectNotFound', id=project_id)
-            }), 404
-        
-        graph_id = data.get('graph_id') or project.graph_id
-        if not graph_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.graphNotBuilt')
-            }), 400
-        
+            return _refuse(t('api.projectNotFound', id=project_id), 404)
+        if not project.graph_id or project.status != ProjectStatus.GRAPH_COMPLETED:
+            return _refuse(t('api.graphNotBuilt'))
+        if data.get('graph_id') not in (None, project.graph_id):
+            return _refuse("项目的图谱刚刚变了，请刷新后再试。", 409)
         manager = SimulationManager()
-        state = manager.create_simulation(
-            project_id=project_id,
-            graph_id=graph_id,
-            enable_twitter=data.get('enable_twitter', True),
-            enable_reddit=data.get('enable_reddit', True),
-        )
-        
-        return jsonify({
-            "success": True,
-            "data": state.to_dict()
-        })
-        
-    except Exception as e:
-        logger.error(f"创建模拟失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
-
-
-def _check_simulation_prepared(simulation_id: str) -> tuple:
-    """
-    检查模拟是否已经准备完成
-    
-    检查条件：
-    1. state.json 存在且 status 为 "ready"
-    2. 必要文件存在：reddit_profiles.json, twitter_profiles.csv, simulation_config.json
-    
-    注意：运行脚本(run_*.py)保留在 backend/scripts/ 目录，不再复制到模拟目录
-    
-    Args:
-        simulation_id: 模拟ID
-        
-    Returns:
-        (is_prepared: bool, info: dict)
-    """
-    import os
-    from ..config import Config
-    
-    simulation_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
-    
-    # 检查目录是否存在
-    if not os.path.exists(simulation_dir):
-        return False, {"reason": "模拟目录不存在"}
-    
-    # 必要文件列表（不包括脚本，脚本位于 backend/scripts/）
-    required_files = [
-        "state.json",
-        "simulation_config.json",
-        "reddit_profiles.json",
-        "twitter_profiles.csv"
-    ]
-    
-    # 检查文件是否存在
-    existing_files = []
-    missing_files = []
-    for f in required_files:
-        file_path = os.path.join(simulation_dir, f)
-        if os.path.exists(file_path):
-            existing_files.append(f)
-        else:
-            missing_files.append(f)
-    
-    if missing_files:
-        return False, {
-            "reason": "缺少必要文件",
-            "missing_files": missing_files,
-            "existing_files": existing_files
-        }
-    
-    # 检查state.json中的状态
-    state_file = os.path.join(simulation_dir, "state.json")
-    try:
-        import json
-        with open(state_file, 'r', encoding='utf-8') as f:
-            state_data = json.load(f)
-        
-        status = state_data.get("status", "")
-        config_generated = state_data.get("config_generated", False)
-        
-        # 详细日志
-        logger.debug(f"检测模拟准备状态: {simulation_id}, status={status}, config_generated={config_generated}")
-        
-        # 如果 config_generated=True 且文件存在，认为准备完成
-        # 以下状态都说明准备工作已完成：
-        # - ready: 准备完成，可以运行
-        # - preparing: 如果 config_generated=True 说明已完成
-        # - running: 正在运行，说明准备早就完成了
-        # - completed: 运行完成，说明准备早就完成了
-        # - stopped: 已停止，说明准备早就完成了
-        # - failed: 运行失败（但准备是完成的）
-        prepared_statuses = ["ready", "preparing", "running", "completed", "stopped", "failed"]
-        if status in prepared_statuses and config_generated:
-            # 获取文件统计信息
-            profiles_file = os.path.join(simulation_dir, "reddit_profiles.json")
-            config_file = os.path.join(simulation_dir, "simulation_config.json")
-            
-            profiles_count = 0
-            if os.path.exists(profiles_file):
-                with open(profiles_file, 'r', encoding='utf-8') as f:
-                    profiles_data = json.load(f)
-                    profiles_count = len(profiles_data) if isinstance(profiles_data, list) else 0
-            
-            # 如果状态是preparing但文件已完成，自动更新状态为ready
-            if status == "preparing":
-                try:
-                    state_data["status"] = "ready"
-                    from datetime import datetime
-                    state_data["updated_at"] = datetime.now().isoformat()
-                    with open(state_file, 'w', encoding='utf-8') as f:
-                        json.dump(state_data, f, ensure_ascii=False, indent=2)
-                    logger.info(f"自动更新模拟状态: {simulation_id} preparing -> ready")
-                    status = "ready"
-                except Exception as e:
-                    logger.warning(f"自动更新状态失败: {e}")
-            
-            logger.info(f"模拟 {simulation_id} 检测结果: 已准备完成 (status={status}, config_generated={config_generated})")
-            return True, {
-                "status": status,
-                "entities_count": state_data.get("entities_count", 0),
-                "profiles_count": profiles_count,
-                "entity_types": state_data.get("entity_types", []),
-                "config_generated": config_generated,
-                "created_at": state_data.get("created_at"),
-                "updated_at": state_data.get("updated_at"),
-                "existing_files": existing_files
-            }
-        else:
-            logger.warning(f"模拟 {simulation_id} 检测结果: 未准备完成 (status={status}, config_generated={config_generated})")
-            return False, {
-                "reason": f"状态不在已准备列表中或config_generated为false: status={status}, config_generated={config_generated}",
-                "status": status,
-                "config_generated": config_generated
-            }
-            
-    except Exception as e:
-        return False, {"reason": f"读取状态文件失败: {str(e)}"}
+        active = active_preparation(project_id=project_id)
+        state = manager.get_simulation(active["metadata"]["simulation_id"]) if active else None
+        if state is None or (state.enable_twitter, state.enable_reddit) != (twitter, reddit):
+            state = manager.create_simulation(project_id=project_id, graph_id=project.graph_id,
+                                              enable_twitter=twitter, enable_reddit=reddit)
+    return jsonify({"success": True, "data": state.to_dict()})
 
 
 @simulation_bp.route('/prepare', methods=['POST'])
 def prepare_simulation():
     """
-    准备模拟环境（异步任务，LLM智能生成所有参数）
-    
-    这是一个耗时操作，接口会立即返回task_id，
-    使用 POST /api/simulation/prepare/status 查询进度
-    
-    特性：
-    - 自动检测已完成的准备工作，避免重复生成
-    - 如果已准备完成，直接返回已有结果
-    - 支持强制重新生成（force_regenerate=true）
-    
-    步骤：
-    1. 检查是否已有完成的准备工作
-    2. 从Zep图谱读取并过滤实体
-    3. 为每个实体生成OASIS Agent Profile（带重试机制）
-    4. LLM智能生成模拟配置（带重试机制）
-    5. 保存配置文件和预设脚本
-    
+    准备推演环境：给图谱里的每个实体写人设，再生成时间和事件配置
+
+    在后台进行，接口马上返回 task_id，用 POST /api/simulation/prepare/status 查询进度。
+    已经准备好的直接返回。上次没做完的接着做，已经写好的角色不会重写。
+
     请求（JSON）：
         {
-            "simulation_id": "sim_xxxx",                   // 必填，模拟ID
-            "entity_types": ["Student", "PublicFigure"],  // 可选，指定实体类型
-            "use_llm_for_profiles": true,                 // 可选，是否用LLM生成人设
-            "parallel_profile_count": 5,                  // 可选，并行生成人设数量，默认5
-            "force_regenerate": false                     // 可选，强制重新生成，默认false
+            "simulation_id": "sim_xxxx",                   // 必填
+            "entity_types": ["Student", "PublicFigure"],  // 可选，只用这些类型的实体
+            "use_llm_for_profiles": true,                 // 可选，是否用模型写人设
+            "parallel_profile_count": 5,                  // 可选，同时写几个，1 到 20
+            "force_regenerate": false                     // 可选，已经准备好的也从头再来
         }
-    
+
     返回：
         {
             "success": true,
             "data": {
                 "simulation_id": "sim_xxxx",
-                "task_id": "task_xxxx",           // 新任务时返回
+                "task_id": "task_xxxx",           // 有任务时返回
                 "status": "preparing|ready",
                 "message": "准备任务已启动|已有完成的准备工作",
-                "already_prepared": true|false    // 是否已准备完成
+                "already_prepared": true|false,
+                "reused": true|false              // 返回的是不是已经在进行的任务
             }
         }
     """
-    import threading
-    import os
-    from ..models.task import TaskManager, TaskStatus
-    from ..config import Config
-    
-    submission_lock = None
-    submission_lock_acquired = False
-    try:
-        data = request.get_json() or {}
-        if not isinstance(data, dict):
-            return jsonify({"success": False, "error": "请提交有效的准备参数。"}), 400
-        
-        simulation_id = data.get('simulation_id')
-        if not isinstance(simulation_id, str) or not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-
-        force_regenerate = data.get('force_regenerate', False)
-        if type(force_regenerate) is not bool:
-            return jsonify({"success": False, "error": "force_regenerate 必须是布尔值。"}), 400
-
-        with _prepare_submission_locks_guard:
-            submission_lock = _prepare_submission_locks.setdefault(simulation_id, threading.Lock())
-        submission_lock.acquire()
-        submission_lock_acquired = True
-        
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        
-        if not state:
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
-
-        task_manager = TaskManager()
-        active_task = next((task for task in task_manager.list_tasks(task_type="simulation_prepare")
-                            if task.get("metadata", {}).get("simulation_id") == simulation_id
-                            and task.get("status") in {TaskStatus.PENDING.value, TaskStatus.PROCESSING.value}), None)
-        # This check precedes both force and completed-artifact checks. A force
-        # request must never overwrite an active regeneration with older files.
-        if active_task is not None:
-            return jsonify({
-                "success": True,
-                "data": {
-                    "simulation_id": simulation_id,
-                    "task_id": active_task["task_id"],
-                    "status": "preparing",
-                    "message": "准备任务正在进行，已返回当前任务。",
-                    "already_prepared": False,
-                    "reused": True,
-                    "expected_entities_count": state.entities_count,
-                    "entity_types": state.entity_types,
-                },
-            })
-        
-        # 检查是否强制重新生成
-        logger.info(f"开始处理 /prepare 请求: simulation_id={simulation_id}, force_regenerate={force_regenerate}")
-        
-        # 检查是否已经准备完成（避免重复生成）
-        if not force_regenerate:
-            logger.debug(f"检查模拟 {simulation_id} 是否已准备完成...")
-            is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
-            logger.debug(f"检查结果: is_prepared={is_prepared}, prepare_info={prepare_info}")
-            if is_prepared:
-                logger.info(f"模拟 {simulation_id} 已准备完成，跳过重复生成")
-                return jsonify({
-                    "success": True,
-                    "data": {
-                        "simulation_id": simulation_id,
-                        "status": "ready",
-                        "message": t('api.alreadyPrepared'),
-                        "already_prepared": True,
-                        "prepare_info": prepare_info
-                    }
-                })
-            else:
-                logger.info(f"模拟 {simulation_id} 未准备完成，将启动准备任务")
-        
-        # 从项目获取必要信息
-        project = ProjectManager.get_project(state.project_id)
-        if not project:
-            return jsonify({
-                "success": False,
-                "error": t('api.projectNotFound', id=state.project_id)
-            }), 404
-        
-        # 获取模拟需求
-        simulation_requirement = project.simulation_requirement or ""
-        if not simulation_requirement:
-            return jsonify({
-                "success": False,
-                "error": t('api.projectMissingRequirement')
-            }), 400
-        
-        entity_types_list = data.get('entity_types')
-        use_llm_for_profiles = data.get('use_llm_for_profiles', True)
-        parallel_profile_count = data.get('parallel_profile_count', 5)
-        current_locale = get_locale()
-        
-        # Claim a persisted task before any document/Zep reads. Reloading the
-        # page can now recover this same task while the worker is still waiting.
-        task_id = task_manager.create_task(
-            task_type="simulation_prepare",
-            metadata={
-                "simulation_id": simulation_id,
-                "project_id": state.project_id
-            }
-        )
-        
-        try:
-            state.status = SimulationStatus.PREPARING
-            state.error = None
-            manager._save_simulation_state(state)
-        except Exception:
-            task_manager.fail_task(task_id, "准备任务未能启动，请检查本地记录后重试。")
-            raise
-        
-        # 定义后台任务
-        def run_prepare():
-            set_locale(current_locale)
-            try:
-                task_manager.update_task(
-                    task_id,
-                    status=TaskStatus.PROCESSING,
-                    progress=0,
-                    message=t('progress.startPreparingEnv')
-                )
-
-                document_text = ProjectManager.get_extracted_text(state.project_id) or ""
-                # Optional count preview runs in the background. The real
-                # preparation still retries its own graph read if this fails.
-                try:
-                    reader = ZepEntityReader()
-                    filtered_preview = reader.filter_defined_entities(
-                        graph_id=state.graph_id,
-                        defined_entity_types=entity_types_list,
-                        enrich_with_edges=False,
-                    )
-                    state.entities_count = filtered_preview.filtered_count
-                    state.entity_types = list(filtered_preview.entity_types)
-                    manager._save_simulation_state(state)
-                except Exception as error:
-                    logger.warning("后台实体统计未完成，将在准备阶段重试：%s", type(error).__name__)
-                
-                # 准备模拟（带进度回调）
-                # 存储阶段进度详情
-                stage_details = {}
-                
-                def progress_callback(stage, progress, message, **kwargs):
-                    # 计算总进度
-                    stage_weights = {
-                        "reading": (0, 20),           # 0-20%
-                        "generating_profiles": (20, 70),  # 20-70%
-                        "generating_config": (70, 90),    # 70-90%
-                        "copying_scripts": (90, 100)       # 90-100%
-                    }
-                    
-                    start, end = stage_weights.get(stage, (0, 100))
-                    current_progress = int(start + (end - start) * progress / 100)
-                    
-                    # 构建详细进度信息
-                    stage_names = {
-                        "reading": t('progress.readingGraphEntities'),
-                        "generating_profiles": t('progress.generatingProfiles'),
-                        "generating_config": t('progress.generatingSimConfig'),
-                        "copying_scripts": t('progress.preparingScripts')
-                    }
-                    
-                    stage_index = list(stage_weights.keys()).index(stage) + 1 if stage in stage_weights else 1
-                    total_stages = len(stage_weights)
-                    
-                    # 更新阶段详情
-                    stage_details[stage] = {
-                        "stage_name": stage_names.get(stage, stage),
-                        "stage_progress": progress,
-                        "current": kwargs.get("current", 0),
-                        "total": kwargs.get("total", 0),
-                        "item_name": kwargs.get("item_name", "")
-                    }
-                    
-                    # 构建详细进度信息
-                    detail = stage_details[stage]
-                    progress_detail_data = {
-                        "current_stage": stage,
-                        "current_stage_name": stage_names.get(stage, stage),
-                        "stage_index": stage_index,
-                        "total_stages": total_stages,
-                        "stage_progress": progress,
-                        "current_item": detail["current"],
-                        "total_items": detail["total"],
-                        "item_description": message
-                    }
-                    
-                    # 构建简洁消息
-                    if detail["total"] > 0:
-                        detailed_message = (
-                            f"[{stage_index}/{total_stages}] {stage_names.get(stage, stage)}: "
-                            f"{detail['current']}/{detail['total']} - {message}"
-                        )
-                    else:
-                        detailed_message = f"[{stage_index}/{total_stages}] {stage_names.get(stage, stage)}: {message}"
-                    
-                    task_manager.update_task(
-                        task_id,
-                        progress=current_progress,
-                        message=detailed_message,
-                        progress_detail=progress_detail_data
-                    )
-                
-                result_state = manager.prepare_simulation(
-                    simulation_id=simulation_id,
-                    simulation_requirement=simulation_requirement,
-                    document_text=document_text,
-                    defined_entity_types=entity_types_list,
-                    use_llm_for_profiles=use_llm_for_profiles,
-                    progress_callback=progress_callback,
-                    parallel_profile_count=parallel_profile_count
-                )
-
-                with submission_lock:
-                    if result_state.status == SimulationStatus.FAILED:
-                        task_manager.fail_task(
-                            task_id,
-                            result_state.error or "模拟准备失败"
-                        )
-                    else:
-                        task_manager.complete_task(
-                            task_id,
-                            result=result_state.to_simple_dict()
-                        )
-                
-            except Exception as e:
-                logger.error(f"准备模拟失败: {str(e)}")
-                # Publish the terminal task only after its state update. A
-                # retry cannot race this old worker into overwriting new state.
-                with submission_lock:
-                    failed_state = manager.get_simulation(simulation_id)
-                    try:
-                        if failed_state:
-                            failed_state.status = SimulationStatus.FAILED
-                            failed_state.error = str(e)
-                            manager._save_simulation_state(failed_state)
-                    finally:
-                        task_manager.fail_task(task_id, str(e))
-        
-        # 启动后台线程
-        try:
-            thread = threading.Thread(target=run_prepare, daemon=True)
-            thread.start()
-        except Exception:
-            state.status = SimulationStatus.FAILED
-            state.error = "准备任务未能启动，请重试。"
-            try:
-                manager._save_simulation_state(state)
-            finally:
-                task_manager.fail_task(task_id, state.error)
-            raise
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "simulation_id": simulation_id,
-                "task_id": task_id,
-                "status": "preparing",
-                "message": t('api.prepareStarted'),
-                "already_prepared": False,
-                "reused": False,
-                "expected_entities_count": state.entities_count,  # 预期的Agent总数
-                "entity_types": state.entity_types  # 实体类型列表
-            }
-        })
-        
-    except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 404
-        
-    except Exception as e:
-        logger.error(f"启动准备任务失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
-    finally:
-        if submission_lock_acquired:
-            submission_lock.release()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _refuse("请提交有效的准备参数。")
+    simulation_id = data.get('simulation_id')
+    if not isinstance(simulation_id, str) or not simulation_id:
+        return _refuse(t('api.requireSimulationId'))
+    force, use_llm = data.get('force_regenerate', False), data.get('use_llm_for_profiles', True)
+    for name, value in (("force_regenerate", force), ("use_llm_for_profiles", use_llm)):
+        if not isinstance(value, bool):
+            return _refuse(f"{name} 必须是布尔值。")
+    parallel, entity_types = data.get('parallel_profile_count', 5), data.get('entity_types')
+    if type(parallel) is not int or not 1 <= parallel <= 20:
+        return _refuse("parallel_profile_count 必须是 1 到 20 的整数。")
+    if entity_types is not None and not (
+            isinstance(entity_types, list) and all(isinstance(name, str) for name in entity_types)):
+        return _refuse("entity_types 必须是类型名称的列表。")
+    return jsonify({"success": True, "data": start_preparation(
+        simulation_id, force=force, entity_types=entity_types, use_llm=use_llm, parallel=parallel)})
 
 
 @simulation_bp.route('/prepare/status', methods=['POST'])
 def get_prepare_status():
     """
-    查询准备任务进度
-    
-    支持两种查询方式：
-    1. 通过task_id查询正在进行的任务进度
-    2. 通过simulation_id检查是否已有完成的准备工作
-    
+    查询准备进度
+
     请求（JSON）：
         {
-            "task_id": "task_xxxx",          // 可选，prepare返回的task_id
-            "simulation_id": "sim_xxxx"      // 可选，模拟ID（用于检查已完成的准备）
+            "task_id": "task_xxxx",          // 可选，prepare 返回的 task_id
+            "simulation_id": "sim_xxxx"      // 可选；页面刷新后没有 task_id 时，用它找回任务
         }
-    
+
     返回：
         {
             "success": true,
             "data": {
                 "task_id": "task_xxxx",
-                "status": "processing|completed|ready",
+                "status": "pending|processing|completed|failed|ready|not_started",
                 "progress": 45,
                 "message": "...",
-                "already_prepared": true|false,  // 是否已有完成的准备
-                "prepare_info": {...}            // 已准备完成时的详细信息
+                "already_prepared": true|false,  // 是否已经准备好
+                "prepare_info": {...}            // 已经准备好时的详细信息
             }
         }
     """
-    from ..models.task import TaskManager
-    
-    try:
-        data = request.get_json() or {}
-        
-        task_id = data.get('task_id')
-        simulation_id = data.get('simulation_id')
-        
-        # 如果提供了simulation_id，先检查是否已准备完成
-        if simulation_id:
-            is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
-            if is_prepared:
-                return jsonify({
-                    "success": True,
-                    "data": {
-                        "simulation_id": simulation_id,
-                        "status": "ready",
-                        "progress": 100,
-                        "message": t('api.alreadyPrepared'),
-                        "already_prepared": True,
-                        "prepare_info": prepare_info
-                    }
-                })
-        
-        # A reloaded browser knows its simulation ID but may have lost the
-        # transient task ID. Recover the latest persisted preparation task.
-        if not task_id and simulation_id:
-            recent = TaskManager().list_tasks(task_type="simulation_prepare")
-            saved = next((item for item in recent
-                          if item.get("metadata", {}).get("simulation_id") == simulation_id), None)
-            if saved:
-                return jsonify({"success": True, "data": {**saved, "already_prepared": False}})
-            simulation_state = SimulationManager().get_simulation(simulation_id)
-            if simulation_state and simulation_state.status in {SimulationStatus.FAILED, SimulationStatus.PREPARING}:
-                return jsonify({"success": True, "data": {
-                    "simulation_id": simulation_id, "status": "failed", "progress": 0,
-                    "already_prepared": False,
-                    "error": simulation_state.error or "准备任务已中断，已有资料已保留，请手动重试。",
-                }})
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    task_id, simulation_id = data.get('task_id'), data.get('simulation_id')
+    if not task_id and not simulation_id:
+        return _refuse(t('api.requireTaskOrSimId'))
 
-        # 如果没有task_id，返回错误
+    def answer(**fields):
+        return jsonify({"success": True, "data": {"already_prepared": False, **fields}})
+
+    tasks = TaskManager()
+    task = tasks.get_task(task_id) if task_id else None
+    if simulation_id:
+        # A forced preparation keeps the old files until it is done. They prove nothing while it is running.
+        active = active_preparation(simulation_id=simulation_id)
+        prepared, info = (False, {}) if active else check_prepared(simulation_id)
+        if prepared:
+            return answer(simulation_id=simulation_id, task_id=task_id, status="ready", progress=100,
+                          message=t('api.alreadyPrepared'), already_prepared=True, prepare_info=info)
         if not task_id:
-            if simulation_id:
-                # 有simulation_id但未准备完成
-                return jsonify({
-                    "success": True,
-                    "data": {
-                        "simulation_id": simulation_id,
-                        "status": "not_started",
-                        "progress": 0,
-                        "message": t('api.notStartedPrepare'),
-                        "already_prepared": False
-                    }
-                })
-            return jsonify({
-                "success": False,
-                "error": t('api.requireTaskOrSimId')
-            }), 400
-        
-        task_manager = TaskManager()
-        task = task_manager.get_task(task_id)
-        
-        if not task:
-            # 任务不存在，但如果有simulation_id，检查是否已准备完成
-            if simulation_id:
-                is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
-                if is_prepared:
-                    return jsonify({
-                        "success": True,
-                        "data": {
-                            "simulation_id": simulation_id,
-                            "task_id": task_id,
-                            "status": "ready",
-                            "progress": 100,
-                            "message": t('api.taskCompletedPrepared'),
-                            "already_prepared": True,
-                            "prepare_info": prepare_info
-                        }
-                    })
-            
-            return jsonify({
-                "success": False,
-                "error": t('api.taskNotFound', id=task_id)
-            }), 404
-        
-        task_dict = task.to_dict()
-        task_dict["already_prepared"] = False
-        
-        return jsonify({
-            "success": True,
-            "data": task_dict
-        })
-        
-    except Exception as e:
-        logger.error(f"查询任务状态失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 500
+            # The page was reloaded and only knows its simulation: the latest task is the one it means.
+            latest = active or next((saved for saved in tasks.list_tasks(task_type="simulation_prepare")
+                                     if saved.get("metadata", {}).get("simulation_id") == simulation_id), None)
+            if latest:
+                return answer(**latest)
+            state = SimulationManager().get_simulation(simulation_id)
+            if state and state.status in (SimulationStatus.FAILED, SimulationStatus.PREPARING):
+                return answer(simulation_id=simulation_id, status="failed", progress=0,
+                              error=state.error or "准备任务已中断，已有资料已保留，请手动重试。")
+            return answer(simulation_id=simulation_id, status="not_started", progress=0,
+                          message=t('api.notStartedPrepare'))
+    if task is None:
+        return _refuse(t('api.taskNotFound', id=task_id), 404)
+    return answer(**task.to_dict())
 
 
 @simulation_bp.route('/<simulation_id>', methods=['GET'])
 def get_simulation(simulation_id: str):
     """获取模拟状态"""
-    try:
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        
-        if not state:
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
-        
-        result = state.to_dict()
-        
-        # 如果模拟已准备好，附加运行说明
-        if state.status == SimulationStatus.READY:
-            result["run_instructions"] = manager.get_run_instructions(simulation_id)
-        
-        return jsonify({
-            "success": True,
-            "data": result
-        })
-        
-    except Exception as e:
-        logger.error(f"获取模拟状态失败: {str(e)}")
+    manager = SimulationManager()
+    state = manager.get_simulation(simulation_id)
+    
+    if not state:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.simulationNotFound', id=simulation_id)
+        }), 404
+    
+    result = state.to_dict()
+    
+    # 如果模拟已准备好，附加运行说明
+    if state.status == SimulationStatus.READY:
+        result["run_instructions"] = manager.get_run_instructions(simulation_id)
+    
+    return jsonify({
+        "success": True,
+        "data": result
+    })
 
 
 @simulation_bp.route('/list', methods=['GET'])
@@ -896,84 +359,21 @@ def list_simulations():
     Query参数：
         project_id: 按项目ID过滤（可选）
     """
-    try:
-        project_id = request.args.get('project_id')
-        
-        manager = SimulationManager()
-        simulations = manager.list_simulations(project_id=project_id)
-        
-        return jsonify({
-            "success": True,
-            "data": [s.to_dict() for s in simulations],
-            "count": len(simulations)
-        })
-        
-    except Exception as e:
-        logger.error(f"列出模拟失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    project_id = request.args.get('project_id')
+    
+    manager = SimulationManager()
+    simulations = manager.list_simulations(project_id=project_id)
+    
+    return jsonify({
+        "success": True,
+        "data": [s.to_dict() for s in simulations],
+        "count": len(simulations)
+    })
 
 
-def _get_report_id_for_simulation(simulation_id: str) -> str:
-    """
-    获取 simulation 对应的最新 report_id
-    
-    遍历 reports 目录，找出 simulation_id 匹配的 report，
-    如果有多个则返回最新的（按 created_at 排序）
-    
-    Args:
-        simulation_id: 模拟ID
-        
-    Returns:
-        report_id 或 None
-    """
-    import json
-    from datetime import datetime
-    
-    # reports 目录路径：backend/uploads/reports
-    # __file__ 是 app/api/simulation.py，需要向上两级到 backend/
-    reports_dir = os.path.join(Config.UPLOAD_FOLDER, 'reports')
-    if not os.path.exists(reports_dir):
-        return None
-    
-    matching_reports = []
-    
-    try:
-        for report_folder in os.listdir(reports_dir):
-            report_path = os.path.join(reports_dir, report_folder)
-            if not os.path.isdir(report_path):
-                continue
-            
-            meta_file = os.path.join(report_path, "meta.json")
-            if not os.path.exists(meta_file):
-                continue
-            
-            try:
-                with open(meta_file, 'r', encoding='utf-8') as f:
-                    meta = json.load(f)
-                
-                if meta.get("simulation_id") == simulation_id:
-                    matching_reports.append({
-                        "report_id": meta.get("report_id"),
-                        "created_at": meta.get("created_at", ""),
-                        "status": meta.get("status", "")
-                    })
-            except Exception:
-                continue
-        
-        if not matching_reports:
-            return None
-        
-        # 按创建时间倒序排序，返回最新的
-        matching_reports.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-        return matching_reports[0].get("report_id")
-        
-    except Exception as e:
-        logger.warning(f"查找 simulation {simulation_id} 的 report 失败: {e}")
-        return None
+def _get_report_id_for_simulation(simulation_id: str) -> str | None:
+    report = ReportManager.get_report_by_simulation(simulation_id)
+    return report.report_id if report else None
 
 
 @simulation_bp.route('/history', methods=['GET'])
@@ -1011,83 +411,74 @@ def get_simulation_history():
             "count": 7
         }
     """
-    try:
-        limit = request.args.get('limit', 20, type=int)
+    limit = request.args.get('limit', 20, type=int)
+    
+    manager = SimulationManager()
+    simulations = manager.list_simulations()[:limit]
+    
+    # 增强模拟数据，只从 Simulation 文件读取
+    enriched_simulations = []
+    for sim in simulations:
+        sim_dict = sim.to_dict()
         
-        manager = SimulationManager()
-        simulations = manager.list_simulations()[:limit]
+        # 获取模拟配置信息（从 simulation_config.json 读取 simulation_requirement）
+        config = manager.get_simulation_config(sim.simulation_id)
+        if config:
+            sim_dict["simulation_requirement"] = config.get("simulation_requirement", "")
+            time_config = config.get("time_config", {})
+            sim_dict["total_simulation_hours"] = time_config.get("total_simulation_hours", 0)
+            # 推荐轮数（后备值）
+            recommended_rounds = int(
+                time_config.get("total_simulation_hours", 0) * 60 / 
+                max(time_config.get("minutes_per_round", 60), 1)
+            )
+        else:
+            sim_dict["simulation_requirement"] = ""
+            sim_dict["total_simulation_hours"] = 0
+            recommended_rounds = 0
         
-        # 增强模拟数据，只从 Simulation 文件读取
-        enriched_simulations = []
-        for sim in simulations:
-            sim_dict = sim.to_dict()
-            
-            # 获取模拟配置信息（从 simulation_config.json 读取 simulation_requirement）
-            config = manager.get_simulation_config(sim.simulation_id)
-            if config:
-                sim_dict["simulation_requirement"] = config.get("simulation_requirement", "")
-                time_config = config.get("time_config", {})
-                sim_dict["total_simulation_hours"] = time_config.get("total_simulation_hours", 0)
-                # 推荐轮数（后备值）
-                recommended_rounds = int(
-                    time_config.get("total_simulation_hours", 0) * 60 / 
-                    max(time_config.get("minutes_per_round", 60), 1)
-                )
-            else:
-                sim_dict["simulation_requirement"] = ""
-                sim_dict["total_simulation_hours"] = 0
-                recommended_rounds = 0
-            
-            # 获取运行状态（从 run_state.json 读取用户设置的实际轮数）
-            run_state = SimulationRunner.get_run_state(sim.simulation_id)
-            if run_state:
-                sim_dict["current_round"] = run_state.current_round
-                sim_dict["runner_status"] = run_state.runner_status.value
-                # 使用用户设置的 total_rounds，若无则使用推荐轮数
-                sim_dict["total_rounds"] = run_state.total_rounds if run_state.total_rounds > 0 else recommended_rounds
-            else:
-                sim_dict["current_round"] = 0
-                sim_dict["runner_status"] = "idle"
-                sim_dict["total_rounds"] = recommended_rounds
-            
-            # 获取关联项目的文件列表（最多3个）
-            project = ProjectManager.get_project(sim.project_id)
-            if project and hasattr(project, 'files') and project.files:
-                sim_dict["files"] = [
-                    {"filename": f.get("filename", "未知文件")} 
-                    for f in project.files[:3]
-                ]
-            else:
-                sim_dict["files"] = []
-            
-            # 获取关联的 report_id（查找该 simulation 最新的 report）
-            sim_dict["report_id"] = _get_report_id_for_simulation(sim.simulation_id)
-            
-            # 添加版本号
-            sim_dict["version"] = "v1.0.2"
-            
-            # 格式化日期
-            try:
-                created_date = sim_dict.get("created_at", "")[:10]
-                sim_dict["created_date"] = created_date
-            except:
-                sim_dict["created_date"] = ""
-            
-            enriched_simulations.append(sim_dict)
+        # 获取运行状态（从 run_state.json 读取用户设置的实际轮数）
+        run_state = SimulationRunner.get_run_state(sim.simulation_id)
+        if run_state:
+            sim_dict["current_round"] = run_state.current_round
+            sim_dict["runner_status"] = run_state.runner_status.value
+            # 使用用户设置的 total_rounds，若无则使用推荐轮数
+            sim_dict["total_rounds"] = run_state.total_rounds if run_state.total_rounds > 0 else recommended_rounds
+        else:
+            sim_dict["current_round"] = 0
+            sim_dict["runner_status"] = "idle"
+            sim_dict["total_rounds"] = recommended_rounds
         
-        return jsonify({
-            "success": True,
-            "data": enriched_simulations,
-            "count": len(enriched_simulations)
-        })
+        # 获取关联项目的文件列表（最多3个）
+        project = ProjectManager.get_project(sim.project_id)
+        if project and hasattr(project, 'files') and project.files:
+            sim_dict["files"] = [
+                {"filename": f.get("filename", "未知文件")} 
+                for f in project.files[:3]
+            ]
+        else:
+            sim_dict["files"] = []
         
-    except Exception as e:
-        logger.error(f"获取历史模拟失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        # 获取关联的 report_id（查找该 simulation 最新的 report）
+        sim_dict["report_id"] = _get_report_id_for_simulation(sim.simulation_id)
+        
+        # 添加版本号
+        sim_dict["version"] = "v1.0.2"
+        
+        # 格式化日期
+        try:
+            created_date = sim_dict.get("created_at", "")[:10]
+            sim_dict["created_date"] = created_date
+        except:
+            sim_dict["created_date"] = ""
+        
+        enriched_simulations.append(sim_dict)
+    
+    return jsonify({
+        "success": True,
+        "data": enriched_simulations,
+        "count": len(enriched_simulations)
+    })
 
 
 @simulation_bp.route('/<simulation_id>/profiles', methods=['GET'])
@@ -1112,20 +503,11 @@ def get_simulation_profiles(simulation_id: str):
                 "profiles": profiles
             }
         })
-        
     except ValueError as e:
         return jsonify({
             "success": False,
             "error": str(e)
         }), 404
-        
-    except Exception as e:
-        logger.error(f"获取Profile失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
 
 
 @simulation_bp.route('/<simulation_id>/profiles/realtime', methods=['GET'])
@@ -1156,91 +538,78 @@ def get_simulation_profiles_realtime(simulation_id: str):
             }
         }
     """
-    import json
     import csv
+    import io
     from datetime import datetime
     
-    try:
-        platform = request.args.get('platform') or _get_default_platform(simulation_id)
+    platform = request.args.get('platform') or _get_default_platform(simulation_id)
 
-        # 获取模拟目录
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
-        
-        if not os.path.exists(sim_dir):
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
-        
-        # 确定文件路径
-        if platform == "reddit":
-            profiles_file = os.path.join(sim_dir, "reddit_profiles.json")
-        else:
-            profiles_file = os.path.join(sim_dir, "twitter_profiles.csv")
-        
-        # 检查文件是否存在
-        file_exists = os.path.exists(profiles_file)
-        profiles = []
-        file_modified_at = None
-        
-        if file_exists:
-            # 获取文件修改时间
-            file_stat = os.stat(profiles_file)
-            file_modified_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
-            
-            try:
-                if platform == "reddit":
-                    with open(profiles_file, 'r', encoding='utf-8') as f:
-                        profiles = json.load(f)
-                else:
-                    with open(profiles_file, 'r', encoding='utf-8') as f:
-                        reader = csv.DictReader(f)
-                        profiles = list(reader)
-            except (json.JSONDecodeError, Exception) as e:
-                logger.warning(f"读取 profiles 文件失败（可能正在写入中）: {e}")
-                profiles = []
-        
-        # 检查是否正在生成（通过 state.json 判断）
-        is_generating = False
-        total_expected = None
-        status = None
-        error = None
-        
-        state_file = os.path.join(sim_dir, "state.json")
-        if os.path.exists(state_file):
-            try:
-                with open(state_file, 'r', encoding='utf-8') as f:
-                    state_data = json.load(f)
-                    status = state_data.get("status", "")
-                    is_generating = status == "preparing"
-                    total_expected = state_data.get("entities_count")
-                    error = state_data.get("error")
-            except Exception:
-                pass
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "simulation_id": simulation_id,
-                "platform": platform,
-                "count": len(profiles),
-                "total_expected": total_expected,
-                "is_generating": is_generating,
-                "status": status,
-                "error": error,
-                "file_exists": file_exists,
-                "file_modified_at": file_modified_at,
-                "profiles": profiles
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"实时获取Profile失败: {str(e)}")
+    # 获取模拟目录
+    sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    
+    if not os.path.exists(sim_dir):
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.simulationNotFound', id=simulation_id)
+        }), 404
+    
+    # 确定文件路径
+    if platform == "reddit":
+        profiles_file = os.path.join(sim_dir, "reddit_profiles.json")
+    else:
+        profiles_file = os.path.join(sim_dir, "twitter_profiles.csv")
+    
+    # 检查文件是否存在
+    file_exists = os.path.exists(profiles_file)
+    profiles = []
+    file_modified_at = None
+    
+    if file_exists:
+        # 获取文件修改时间
+        file_stat = os.stat(profiles_file)
+        file_modified_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
+        
+        try:
+            if platform == "reddit":
+                profiles = read_json(profiles_file)
+            else:
+                profiles = list(csv.DictReader(io.StringIO(read_text(profiles_file))))
+        except Exception as e:
+            logger.warning(f"读取 profiles 文件失败（可能正在写入中）: {e}")
+            profiles = []
+    
+    # 检查是否正在生成（通过 state.json 判断）
+    is_generating = False
+    total_expected = None
+    status = None
+    error = None
+    
+    state_file = os.path.join(sim_dir, "state.json")
+    if os.path.exists(state_file):
+        try:
+            state_data = read_json(state_file)
+            status = state_data.get("status", "")
+            is_generating = status == "preparing"
+            total_expected = state_data.get("entities_count")
+            error = state_data.get("error")
+        except Exception:
+            pass
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "simulation_id": simulation_id,
+            "platform": platform,
+            "count": len(profiles),
+            "total_expected": total_expected,
+            "is_generating": is_generating,
+            "status": status,
+            "error": error,
+            "file_exists": file_exists,
+            "file_modified_at": file_modified_at,
+            "profiles": profiles
+        }
+    })
 
 
 @simulation_bp.route('/<simulation_id>/config/realtime', methods=['GET'])
@@ -1267,110 +636,96 @@ def get_simulation_config_realtime(simulation_id: str):
             }
         }
     """
-    import json
     from datetime import datetime
     
-    try:
-        # 获取模拟目录
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
-        
-        if not os.path.exists(sim_dir):
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
-        
-        # 配置文件路径
-        config_file = os.path.join(sim_dir, "simulation_config.json")
-        
-        # 检查文件是否存在
-        file_exists = os.path.exists(config_file)
-        config = None
-        file_modified_at = None
-        
-        if file_exists:
-            # 获取文件修改时间
-            file_stat = os.stat(config_file)
-            file_modified_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
-            
-            try:
-                with open(config_file, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-            except (json.JSONDecodeError, Exception) as e:
-                logger.warning(f"读取 config 文件失败（可能正在写入中）: {e}")
-                config = None
-        
-        # 检查是否正在生成（通过 state.json 判断）
-        is_generating = False
-        generation_stage = None
-        status = None
-        error = None
-        profiles_generated = False
-        config_generated = False
-        
-        state_file = os.path.join(sim_dir, "state.json")
-        if os.path.exists(state_file):
-            try:
-                with open(state_file, 'r', encoding='utf-8') as f:
-                    state_data = json.load(f)
-                    status = state_data.get("status", "")
-                    error = state_data.get("error")
-                    is_generating = status == "preparing"
-                    profiles_generated = state_data.get("profiles_generated", False)
-                    config_generated = state_data.get("config_generated", False)
-                    
-                    # 判断当前阶段
-                    if is_generating:
-                        if profiles_generated:
-                            generation_stage = "generating_config"
-                        else:
-                            generation_stage = "generating_profiles"
-                    elif status == "ready":
-                        generation_stage = "completed"
-                    elif status == "failed":
-                        generation_stage = "failed"
-            except Exception:
-                pass
-        
-        # 构建返回数据
-        response_data = {
-            "simulation_id": simulation_id,
-            "file_exists": file_exists,
-            "file_modified_at": file_modified_at,
-            "is_generating": is_generating,
-            "status": status,
-            "error": error,
-            "generation_stage": generation_stage,
-            "profiles_generated": profiles_generated,
-            "config_generated": config_generated,
-            "config": config
-        }
-        
-        # 如果配置存在，提取一些关键统计信息
-        if config:
-            response_data["summary"] = {
-                "total_agents": len(config.get("agent_configs", [])),
-                "simulation_hours": config.get("time_config", {}).get("total_simulation_hours"),
-                "initial_posts_count": len(config.get("event_config", {}).get("initial_posts", [])),
-                "hot_topics_count": len(config.get("event_config", {}).get("hot_topics", [])),
-                "has_twitter_config": "twitter_config" in config,
-                "has_reddit_config": "reddit_config" in config,
-                "generated_at": config.get("generated_at"),
-                "llm_model": config.get("llm_model")
-            }
-        
-        return jsonify({
-            "success": True,
-            "data": response_data
-        })
-        
-    except Exception as e:
-        logger.error(f"实时获取Config失败: {str(e)}")
+    # 获取模拟目录
+    sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    
+    if not os.path.exists(sim_dir):
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.simulationNotFound', id=simulation_id)
+        }), 404
+    
+    # 配置文件路径
+    config_file = os.path.join(sim_dir, "simulation_config.json")
+    
+    # 检查文件是否存在
+    file_exists = os.path.exists(config_file)
+    config = None
+    file_modified_at = None
+    
+    if file_exists:
+        # 获取文件修改时间
+        file_stat = os.stat(config_file)
+        file_modified_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
+        
+        try:
+            config = read_json(config_file)
+        except Exception as e:
+            logger.warning(f"读取 config 文件失败（可能正在写入中）: {e}")
+            config = None
+    
+    # 检查是否正在生成（通过 state.json 判断）
+    is_generating = False
+    generation_stage = None
+    status = None
+    error = None
+    profiles_generated = False
+    config_generated = False
+    
+    state_file = os.path.join(sim_dir, "state.json")
+    if os.path.exists(state_file):
+        try:
+            state_data = read_json(state_file)
+            status = state_data.get("status", "")
+            error = state_data.get("error")
+            is_generating = status == "preparing"
+            profiles_generated = state_data.get("profiles_generated", False)
+            config_generated = state_data.get("config_generated", False)
+            
+            # 判断当前阶段
+            if is_generating:
+                if profiles_generated:
+                    generation_stage = "generating_config"
+                else:
+                    generation_stage = "generating_profiles"
+            elif status == "ready":
+                generation_stage = "completed"
+            elif status == "failed":
+                generation_stage = "failed"
+        except Exception:
+            pass
+    
+    # 构建返回数据
+    response_data = {
+        "simulation_id": simulation_id,
+        "file_exists": file_exists,
+        "file_modified_at": file_modified_at,
+        "is_generating": is_generating,
+        "status": status,
+        "error": error,
+        "generation_stage": generation_stage,
+        "profiles_generated": profiles_generated,
+        "config_generated": config_generated,
+        "config": config
+    }
+    
+    # 如果配置存在，提取一些关键统计信息
+    if config:
+        response_data["summary"] = {
+            "total_agents": len(config.get("agent_configs", [])),
+            "simulation_hours": config.get("time_config", {}).get("total_simulation_hours"),
+            "initial_posts_count": len(config.get("event_config", {}).get("initial_posts", [])),
+            "hot_topics_count": len(config.get("event_config", {}).get("hot_topics", [])),
+            "generated_at": config.get("generated_at"),
+            "llm_model": config.get("llm_model")
+        }
+    
+    return jsonify({
+        "success": True,
+        "data": response_data
+    })
 
 
 @simulation_bp.route('/<simulation_id>/config', methods=['GET'])
@@ -1380,114 +735,75 @@ def get_simulation_config(simulation_id: str):
     
     返回包含：
         - time_config: 时间配置（模拟时长、轮次、高峰/低谷时段）
-        - agent_configs: 每个Agent的活动配置（活跃度、发言频率、立场等）
+        - agent_configs: 每个Agent的活动配置（活跃度、活跃时段、立场、情绪倾向）
         - event_config: 事件配置（初始帖子、热点话题）
-        - platform_configs: 平台配置
         - generation_reasoning: LLM的配置推理说明
     """
-    try:
-        manager = SimulationManager()
-        config = manager.get_simulation_config(simulation_id)
-        
-        if not config:
-            return jsonify({
-                "success": False,
-                "error": t('api.configNotFound')
-            }), 404
-        
-        return jsonify({
-            "success": True,
-            "data": config
-        })
-        
-    except Exception as e:
-        logger.error(f"获取配置失败: {str(e)}")
+    manager = SimulationManager()
+    config = manager.get_simulation_config(simulation_id)
+    
+    if not config:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.configNotFound')
+        }), 404
+    
+    return jsonify({
+        "success": True,
+        "data": config
+    })
 
 
 @simulation_bp.route('/<simulation_id>/config/download', methods=['GET'])
 def download_simulation_config(simulation_id: str):
     """下载模拟配置文件"""
-    try:
-        manager = SimulationManager()
-        sim_dir = manager._get_simulation_dir(simulation_id)
-        config_path = os.path.join(sim_dir, "simulation_config.json")
-        
-        if not os.path.exists(config_path):
-            return jsonify({
-                "success": False,
-                "error": t('api.configFileNotFound')
-            }), 404
-        
-        return send_file(
-            config_path,
-            as_attachment=True,
-            download_name="simulation_config.json"
-        )
-        
-    except Exception as e:
-        logger.error(f"下载配置失败: {str(e)}")
+    manager = SimulationManager()
+    sim_dir = manager._get_simulation_dir(simulation_id)
+    config_path = os.path.join(sim_dir, "simulation_config.json")
+    
+    if not os.path.exists(config_path):
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.configFileNotFound')
+        }), 404
+    
+    return send_file(
+        config_path,
+        as_attachment=True,
+        download_name="simulation_config.json"
+    )
 
 
 @simulation_bp.route('/script/<script_name>/download', methods=['GET'])
 def download_simulation_script(script_name: str):
     """
-    下载模拟运行脚本文件（通用脚本，位于 backend/scripts/）
-    
-    script_name可选值：
-        - run_twitter_simulation.py
-        - run_reddit_simulation.py
-        - run_parallel_simulation.py
-        - action_logger.py
+    下载 backend/scripts/ 里的脚本。入口是 run_parallel_simulation.py，它需要同一目录下的其他文件
     """
-    try:
-        # 脚本位于 backend/scripts/ 目录
-        scripts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../scripts'))
-        
-        # 验证脚本名称
-        allowed_scripts = [
-            "run_twitter_simulation.py",
-            "run_reddit_simulation.py", 
-            "run_parallel_simulation.py",
-            "action_logger.py"
-        ]
-        
-        if script_name not in allowed_scripts:
-            return jsonify({
-                "success": False,
-                "error": t('api.unknownScript', name=script_name, allowed=allowed_scripts)
-            }), 400
-        
-        script_path = os.path.join(scripts_dir, script_name)
-        
-        if not os.path.exists(script_path):
-            return jsonify({
-                "success": False,
-                "error": t('api.scriptFileNotFound', name=script_name)
-            }), 404
-        
-        return send_file(
-            script_path,
-            as_attachment=True,
-            download_name=script_name
-        )
-        
-    except Exception as e:
-        logger.error(f"下载脚本失败: {str(e)}")
+    # 脚本位于 backend/scripts/ 目录
+    scripts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../scripts'))
+    
+    # 验证脚本名称
+    allowed_scripts = sorted(name for name in os.listdir(scripts_dir) if name.endswith('.py'))
+    
+    if script_name not in allowed_scripts:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.unknownScript', name=script_name, allowed=allowed_scripts)
+        }), 400
+    
+    script_path = os.path.join(scripts_dir, script_name)
+    
+    if not os.path.exists(script_path):
+        return jsonify({
+            "success": False,
+            "error": t('api.scriptFileNotFound', name=script_name)
+        }), 404
+    
+    return send_file(
+        script_path,
+        as_attachment=True,
+        download_name=script_name
+    )
 
 
 # ============== Profile生成接口（独立使用） ==============
@@ -1505,456 +821,250 @@ def generate_profiles():
             "platform": "reddit"              // 可选
         }
     """
-    try:
-        data = request.get_json() or {}
-        
-        graph_id = data.get('graph_id')
-        if not graph_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireGraphId')
-            }), 400
-        
-        entity_types = data.get('entity_types')
-        use_llm = data.get('use_llm', True)
-        platform = data.get('platform', 'reddit')
-        
-        reader = ZepEntityReader()
-        filtered = reader.filter_defined_entities(
-            graph_id=graph_id,
-            defined_entity_types=entity_types,
-            enrich_with_edges=True
-        )
-        
-        if filtered.filtered_count == 0:
-            return jsonify({
-                "success": False,
-                "error": t('api.noMatchingEntities')
-            }), 400
-        
-        generator = OasisProfileGenerator()
-        profiles = generator.generate_profiles_from_entities(
-            entities=filtered.entities,
-            use_llm=use_llm
-        )
-        
-        if platform == "reddit":
-            profiles_data = [p.to_reddit_format() for p in profiles]
-        elif platform == "twitter":
-            profiles_data = [p.to_twitter_format() for p in profiles]
-        else:
-            profiles_data = [p.to_dict() for p in profiles]
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "platform": platform,
-                "entity_types": list(filtered.entity_types),
-                "count": len(profiles_data),
-                "profiles": profiles_data
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"生成Profile失败: {str(e)}")
+    data = request.get_json() or {}
+    
+    graph_id = data.get('graph_id')
+    if not graph_id:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.requireGraphId')
+        }), 400
+    
+    entity_types = data.get('entity_types')
+    use_llm = data.get('use_llm', True)
+    platform = data.get('platform', 'reddit')
+    
+    reader = ZepEntityReader()
+    filtered = reader.filter_defined_entities(
+        graph_id=graph_id,
+        defined_entity_types=entity_types,
+        enrich_with_edges=True
+    )
+    
+    if filtered.filtered_count == 0:
+        return jsonify({
+            "success": False,
+            "error": t('api.noMatchingEntities')
+        }), 400
+    
+    generator = OasisProfileGenerator()
+    profiles = generator.generate_profiles_from_entities(
+        entities=filtered.entities,
+        use_llm=use_llm
+    )
+    
+    if platform == "reddit":
+        profiles_data = [p.to_reddit_format() for p in profiles]
+    elif platform == "twitter":
+        profiles_data = [p.to_twitter_format() for p in profiles]
+    else:
+        profiles_data = [p.to_dict() for p in profiles]
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "platform": platform,
+            "entity_types": list(filtered.entity_types),
+            "count": len(profiles_data),
+            "profiles": profiles_data
+        }
+    })
 
 
 # ============== 模拟运行控制接口 ==============
 
+def _run_platform(state: SimulationState, platform: str) -> str:
+    """要跑的平台。只为一个平台准备过的推演，「两个都跑」就是跑那一个"""
+    if platform not in ('parallel', *PROFILE_FILES):
+        raise ValueError(t('api.invalidPlatform', platform=platform))
+    if platform == 'parallel' and not (state.enable_twitter and state.enable_reddit):
+        return state.get_default_platform()
+    return platform
+
+
+def _positive_int(value, message: str):
+    """None 表示没有给。不是正整数就抛出 message。"""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not str(value).isdecimal() or int(value) <= 0:
+        raise ValueError(message)
+    return int(value)
+
+
+@simulation_bp.route('/<simulation_id>/estimate', methods=['GET'])
+def estimate_simulation(simulation_id: str):
+    """
+    推演大约要调用多少次模型（不含准备环境、写报告和出错重试）
+
+    Query参数：
+        platform: parallel（默认）/ twitter / reddit
+        max_rounds: 最多推演多少轮，可省略
+    """
+    try:
+        manager = SimulationManager()
+        state = manager.get_simulation(simulation_id)
+        if not state:
+            return _refuse(t('api.simulationNotFound', id=simulation_id), 404)
+        platform = _run_platform(state, request.args.get('platform') or 'parallel')
+        max_rounds = _positive_int(request.args.get('max_rounds') or None, t('api.maxRoundsPositive'))
+        config = manager.get_simulation_config(simulation_id)
+        if not config or not config.get("agent_configs"):
+            return _refuse("推演环境还没准备好，暂时估算不了。")
+        estimate = activity_schedule.estimate_calls(config, 2 if platform == 'parallel' else 1, max_rounds)
+        return jsonify({"success": True, "data": {
+            **estimate, "agents": len(config["agent_configs"]), "platform": platform}})
+    except ValueError as e:
+        return _refuse(str(e))
+
+
 @simulation_bp.route('/start', methods=['POST'])
 def start_simulation():
     """
-    开始运行模拟
+    开始推演，或者重新推演
 
     请求（JSON）：
         {
-            "simulation_id": "sim_xxxx",          // 必填，模拟ID
-            "platform": "parallel",                // 可选: twitter / reddit / parallel (默认)
-            "max_rounds": 100,                     // 可选: 最大模拟轮数，用于截断过长的模拟
-            "enable_graph_memory_update": false,   // 可选: 是否将Agent活动动态更新到Zep图谱记忆
-            "force": false                         // 可选: 强制重新开始（会停止运行中的模拟并清理日志）
+            "simulation_id": "sim_xxxx",          // 必填
+            "platform": "parallel",                // 可选：parallel（默认，两个平台都跑）/ twitter / reddit
+            "max_rounds": 24,                      // 可选：最多推演多少轮
+            "max_requests": 500,                   // 可选：最多调用多少次模型，到了就正常结束
+            "enable_graph_memory_update": true,    // 可选：把角色的行为写进图谱
+            "auto_report": true,                   // 可选：正常跑完后自动开始写报告
+            "force": true                          // 可选：已经推演过，重新来一次
         }
 
-    关于 force 参数：
-        - 启用后，如果模拟正在运行或已完成，会先停止并清理运行日志
-        - 清理的内容包括：run_state.json, actions.jsonl, simulation.log 等
-        - 不会清理配置文件（simulation_config.json）和 profile 文件
-        - 适用于需要重新运行模拟的场景
+    重新推演沿用原来的人设和参数。上一次的记录移到存档目录，旧报告标为过期，
+    上一次写进图谱的行为会先删掉。正在进行的推演要先停止。
 
-    关于 enable_graph_memory_update：
-        - 启用后，模拟中所有Agent的活动（发帖、评论、点赞等）都会实时更新到Zep图谱
-        - 这可以让图谱"记住"模拟过程，用于后续分析或AI对话
-        - 需要模拟关联的项目有有效的 graph_id
-        - 采用批量更新机制，减少API调用次数
-
-    返回：
-        {
-            "success": true,
-            "data": {
-                "simulation_id": "sim_xxxx",
-                "runner_status": "running",
-                "process_pid": 12345,
-                "twitter_running": true,
-                "reddit_running": true,
-                "started_at": "2025-12-01T10:00:00",
-                "graph_memory_update_enabled": true,  // 是否启用了图谱记忆更新
-                "force_restarted": true               // 是否是强制重新开始
-            }
-        }
+    返回推演状态，另外带 archived（上一次的记录有没有存档）和 stale_reports（标为过期的报告数）。
     """
     try:
         data = request.get_json() or {}
-
         simulation_id = data.get('simulation_id')
         if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
+            return _refuse(t('api.requireSimulationId'))
+        for name in ('enable_graph_memory_update', 'auto_report', 'force'):
+            if not isinstance(data.get(name, False), bool):
+                return _refuse(f"{name} 必须是布尔值。")
+        use_graph = data.get('enable_graph_memory_update', False)
+        max_rounds = _positive_int(data.get('max_rounds'), t('api.maxRoundsPositive'))
+        max_requests = _positive_int(data.get('max_requests'), "模型调用次数上限必须是正整数。")
 
-        platform = data.get('platform', 'parallel')
-        max_rounds = data.get('max_rounds')  # 可选：最大模拟轮数
-        enable_graph_memory_update = data.get('enable_graph_memory_update', False)  # 可选：是否启用图谱记忆更新
-        force = data.get('force', False)  # 可选：强制重新开始
-        if not isinstance(enable_graph_memory_update, bool):
-            return jsonify({
-                "success": False,
-                "error": "enable_graph_memory_update must be a JSON boolean",
-            }), 400
-        if not isinstance(force, bool):
-            return jsonify({
-                "success": False,
-                "error": "force must be a JSON boolean",
-            }), 400
-
-        # 验证 max_rounds 参数
-        if max_rounds is not None:
-            try:
-                max_rounds = int(max_rounds)
-                if max_rounds <= 0:
-                    return jsonify({
-                        "success": False,
-                        "error": t('api.maxRoundsPositive')
-                    }), 400
-            except (ValueError, TypeError):
-                return jsonify({
-                    "success": False,
-                    "error": t('api.maxRoundsInvalid')
-                }), 400
-
-        if platform not in ['twitter', 'reddit', 'parallel']:
-            return jsonify({
-                "success": False,
-                "error": t('api.invalidPlatform', platform=platform)
-            }), 400
-
-        # 检查模拟是否已准备好
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
-
         if not state:
-            return jsonify({
-                "success": False,
-                "error": t('api.simulationNotFound', id=simulation_id)
-            }), 404
+            return _refuse(t('api.simulationNotFound', id=simulation_id), 404)
+        platform = _run_platform(state, data.get('platform', 'parallel'))
+        prepared, _ = check_prepared(simulation_id, platform)
+        if not prepared:
+            return _refuse(t('api.simNotReady', status=state.status.value))
 
-        force_restarted = False
-        
-        # 智能处理状态：如果准备工作已完成，允许重新启动
-        if state.status != SimulationStatus.READY:
-            # 检查准备工作是否已完成
-            is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
+        # 图谱编号以项目为准：旧推演里记着的可能是已经删掉的图谱
+        project = ProjectManager.get_project(state.project_id)
+        graph_id = project.graph_id if project else None
+        if use_graph and not graph_id:
+            return _refuse(t('api.graphIdRequiredForMemory'))
 
-            if is_prepared:
-                run_state = SimulationRunner.get_run_state(simulation_id)
-                updater = ZepGraphMemoryManager.get_updater(simulation_id)
-                live_completed_env = bool(
-                    run_state
-                    and run_state.runner_status == RunnerStatus.COMPLETED
-                    and SimulationRunner.check_env_alive(simulation_id)
-                )
-                needs_finalization = bool(
-                    live_completed_env
-                    or (
-                        run_state
-                        and run_state.runner_status in {
-                            RunnerStatus.RUNNING,
-                            RunnerStatus.PAUSED,
-                            RunnerStatus.STOPPING,
-                            RunnerStatus.FAILED,
-                        }
-                        and (
-                            run_state.runner_status in {
-                                RunnerStatus.RUNNING,
-                                RunnerStatus.PAUSED,
-                                RunnerStatus.STOPPING,
-                            }
-                            or updater is not None
-                        )
-                    )
-                )
-                if needs_finalization:
-                    if not force:
-                        return jsonify({
-                            "success": False,
-                            "error": t('api.simRunningForceHint')
-                        }), 400
-                    logger.info(f"强制模式：先完成旧模拟终止 {simulation_id}")
-                    try:
-                        stopped = SimulationRunner.stop_simulation(simulation_id)
-                    except SimulationStopPending as error:
-                        return jsonify({
-                            "success": False,
-                            "pending": True,
-                            "error": str(error),
-                        }), 409
-                    except Exception as error:
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "Cannot restart until the previous simulation "
-                                f"finalizes safely: {error}"
-                            ),
-                        }), 409
-                    if stopped.runner_status != RunnerStatus.STOPPED:
-                        return jsonify({
-                            "success": False,
-                            "error": "Previous simulation did not reach STOPPED",
-                        }), 409
+        # 删除图谱、写报告也要拿这把锁。从检查到占用图谱都在锁内，中间不会有别人插进来
+        with graph_lifecycle_lock(graph_id) if graph_id else nullcontext():
+            if use_graph:
+                state = manager.get_simulation(simulation_id)
+                project = ProjectManager.get_project(state.project_id) if state else None
+                if project is None or project.graph_id != graph_id:
+                    return _refuse("项目的图谱刚刚变了，请刷新后再试。", 409)
+                if state.graph_id and state.graph_id != graph_id:
+                    return _refuse("图谱在准备环境之后重建过，请重新准备环境再推演。", 409)
+                readers = get_graph_readers(graph_id)
+                if readers:
+                    return _refuse("正在写报告，等报告写完再推演。", 409, active_reports=readers)
 
-                # 如果是强制模式，清理运行日志
-                if force:
-                    logger.info(f"强制模式：清理模拟日志 {simulation_id}")
-                    cleanup_result = SimulationRunner.cleanup_simulation_logs(simulation_id)
-                    if not cleanup_result.get("success"):
-                        return jsonify({
-                            "success": False,
-                            "error": (
-                                "Failed to clean previous simulation logs: "
-                                f"{cleanup_result.get('errors')}"
-                            ),
-                        }), 500
-                    force_restarted = True
+            previous = SimulationRunner.get_run_state(simulation_id)
+            if previous and previous.runner_status in ACTIVE_STATUSES:
+                return _refuse("推演正在进行，请先停止或等它结束。", 409)
+            # 失败的没有留下可用的记录，可以直接重来
+            if (previous and previous.runner_status in (RunnerStatus.COMPLETED, RunnerStatus.STOPPED)
+                    and not data.get('force')):
+                return _refuse("这场推演已经跑过。重新推演会把现有记录移到存档，请选择「重新推演」。",
+                               already_run=True)
+            if active_report_task(simulation_id):
+                return _refuse("正在写报告，等报告写完再推演。", 409)
+            if active_preparation(simulation_id=simulation_id):
+                return _refuse("正在准备环境，等准备好再推演。", 409)
 
-                # 进程不存在或已结束，重置状态为 ready
-                logger.info(f"模拟 {simulation_id} 准备工作已完成，重置状态为 ready（原状态: {state.status.value}）")
-                state.status = SimulationStatus.READY
-                manager._save_simulation_state(state)
-            else:
-                # 准备工作未完成
-                return jsonify({
-                    "success": False,
-                    "error": t('api.simNotReady', status=state.status.value)
-                }), 400
-        elif force:
-            # 推演失败后重新准备过环境时，状态已回到 ready，但上一次的动作日志还在。
-            # 日志是追加写入的，不清理会把旧动作算进新推演。仍在运行的不动，
-            # 由下面的 start_simulation 拒绝。
-            run_state = SimulationRunner.get_run_state(simulation_id)
-            old_process = SimulationRunner._processes.get(simulation_id)
-            if (
-                run_state
-                and run_state.runner_status in {RunnerStatus.FAILED, RunnerStatus.STOPPED}
-                and ZepGraphMemoryManager.get_updater(simulation_id) is None
-                and (old_process is None or old_process.poll() is not None)
-            ):
-                cleanup_result = SimulationRunner.cleanup_simulation_logs(simulation_id)
-                if not cleanup_result.get("success"):
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "Failed to clean previous simulation logs: "
-                            f"{cleanup_result.get('errors')}"
-                        ),
-                    }), 500
-                force_restarted = True
-        
-        # 获取图谱ID（用于图谱记忆更新）
-        graph_id = None
-        if enable_graph_memory_update:
-            # The project is authoritative. A graph ID copied into an older
-            # simulation can outlive a project reset/rebuild and must not be
-            # used to resurrect writes to a deleted graph.
-            project = ProjectManager.get_project(state.project_id)
-            graph_id = project.graph_id if project else None
-            if not graph_id:
-                return jsonify({
-                    "success": False,
-                    "error": t('api.graphIdRequiredForMemory')
-                }), 400
-
-        graph_guard = (
-            graph_lifecycle_lock(graph_id)
-            if enable_graph_memory_update
-            else nullcontext()
-        )
-        with graph_guard:
-            if enable_graph_memory_update:
-                # Re-read both references under the same per-graph lock used
-                # by reset/delete. Keep the lock through updater creation in
-                # start_simulation so check -> claim is atomic.
-                refreshed_state = manager.get_simulation(simulation_id)
-                refreshed_project = (
-                    ProjectManager.get_project(refreshed_state.project_id)
-                    if refreshed_state
-                    else None
-                )
-                current_graph_id = (
-                    refreshed_project.graph_id if refreshed_project else None
-                )
-                if current_graph_id != graph_id:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The project graph changed while the simulation "
-                            "was starting; retry after refreshing the project"
-                        ),
-                    }), 409
-                if (
-                    refreshed_state.graph_id
-                    and refreshed_state.graph_id != current_graph_id
-                ):
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The simulation references an older graph; "
-                            "prepare it again before enabling graph memory"
-                        ),
-                    }), 409
-                active_reports = get_graph_readers(graph_id)
-                if active_reports:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "A report is currently reading this graph; wait "
-                            "for report generation to finish before enabling "
-                            "graph memory updates"
-                        ),
-                        "active_reports": active_reports,
-                    }), 409
-                state = refreshed_state
-                logger.info(
-                    "启用图谱记忆更新: simulation_id=%s, graph_id=%s",
-                    simulation_id,
-                    graph_id,
-                )
-
-            # 启动模拟。启用图谱写入时仍持有 graph_guard，直到 updater
-            # claim 与进程资源全部发布完成。
+            if previous:
+                # 采访环境可能还开着，关掉它才能移动文件
+                SimulationRunner.stop_simulation(simulation_id)
+            archive = SimulationRunner.archive_run(simulation_id)
+            stale_reports = ReportManager.mark_stale(simulation_id) if archive else 0
             run_state = SimulationRunner.start_simulation(
                 simulation_id=simulation_id,
                 platform=platform,
                 max_rounds=max_rounds,
-                enable_graph_memory_update=enable_graph_memory_update,
-                graph_id=graph_id
+                enable_graph_memory_update=use_graph,
+                graph_id=graph_id if use_graph else None,
+                max_requests=max_requests,
+                auto_report=data.get('auto_report', False),
+                graph_options={"clean_up": True, "replaces": GraphWrites.load(archive)} if archive else None,
             )
-        
-        response_data = run_state.to_dict()
-        if max_rounds:
-            response_data['max_rounds_applied'] = max_rounds
-        response_data['graph_memory_update_enabled'] = enable_graph_memory_update
-        response_data['force_restarted'] = force_restarted
-        if enable_graph_memory_update:
-            response_data['graph_id'] = graph_id
-        
-        return jsonify({
-            "success": True,
-            "data": response_data
-        })
-        
+
+        return jsonify({"success": True, "data": {
+            **run_state.to_dict(),
+            "graph_memory_update_enabled": use_graph,
+            "force_restarted": bool(archive),
+            "archived": bool(archive),
+            "stale_reports": stale_reports,
+        }})
     except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 400
-        
-    except Exception as e:
-        logger.error(f"启动模拟失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        return _refuse(str(e))
 
 
 @simulation_bp.route('/stop', methods=['POST'])
 def stop_simulation():
     """
-    停止模拟
-    
+    停止推演。已经结束的推演只关掉它的采访环境，结果不变
+
     请求（JSON）：
         {
             "simulation_id": "sim_xxxx"  // 必填，模拟ID
         }
-    
-    返回：
-        {
-            "success": true,
-            "data": {
-                "simulation_id": "sim_xxxx",
-                "runner_status": "stopped",
-                "completed_at": "2025-12-01T12:00:00"
-            }
-        }
+
+    图谱还在收尾时返回 202 和 pending: true，照常查状态即可。
+    再调用一次表示不等图谱了，没写进去的行为以后可以补写。
     """
     try:
-        data = request.get_json() or {}
-        
-        simulation_id = data.get('simulation_id')
+        simulation_id = (request.get_json() or {}).get('simulation_id')
         if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-        
+            return _refuse(t('api.requireSimulationId'))
         run_state = SimulationRunner.stop_simulation(simulation_id)
-        
-        # 更新模拟状态
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        if state:
-            state.status = SimulationStatus.STOPPED
-            state.error = None
-            manager._save_simulation_state(state)
-        
-        return jsonify({
-            "success": True,
-            "data": run_state.to_dict()
-        })
-
+        return jsonify({"success": True, "data": run_state.to_dict()})
     except SimulationStopPending as e:
-        return jsonify({
-            "success": False,
-            "pending": True,
-            "error": str(e),
-        }), 202
-
+        return _refuse(str(e), 202, pending=True)
     except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 400
-        
-    except Exception as e:
-        logger.error(f"停止模拟失败: {str(e)}")
-        simulation_id = (request.get_json(silent=True) or {}).get('simulation_id')
-        if simulation_id:
-            manager = SimulationManager()
-            state = manager.get_simulation(simulation_id)
-            if state:
-                state.status = SimulationStatus.FAILED
-                state.error = str(e)
-                manager._save_simulation_state(state)
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        return _refuse(str(e))
+
+
+@simulation_bp.route('/<simulation_id>/graph/retry', methods=['POST'])
+def retry_simulation_graph(simulation_id: str):
+    """
+    补写没能进图谱的行为（graph_missing_count 大于 0 时可用）
+
+    立即返回。补写期间 runner_status 是 stopping，写完回到原来的状态。
+    """
+    try:
+        state = SimulationManager().get_simulation(simulation_id)
+        if not state:
+            return _refuse(t('api.simulationNotFound', id=simulation_id), 404)
+        project = ProjectManager.get_project(state.project_id)
+        if project is None or not project.graph_id:
+            return _refuse(t('api.graphIdRequiredForMemory'))
+        with graph_lifecycle_lock(project.graph_id):
+            readers = get_graph_readers(project.graph_id)
+            if readers:
+                return _refuse("正在写报告，等报告写完再补写图谱。", 409, active_reports=readers)
+            run_state = SimulationRunner.retry_graph(simulation_id, project.graph_id)
+        return jsonify({"success": True, "data": run_state.to_dict()})
+    except ValueError as e:
+        return _refuse(str(e))
 
 
 # ============== 实时状态监控接口 ==============
@@ -1985,36 +1095,27 @@ def get_run_status(simulation_id: str):
             }
         }
     """
-    try:
-        run_state = SimulationRunner.get_run_state(simulation_id)
-        
-        if not run_state:
-            return jsonify({
-                "success": True,
-                "data": {
-                    "simulation_id": simulation_id,
-                    "runner_status": "idle",
-                    "current_round": 0,
-                    "total_rounds": 0,
-                    "progress_percent": 0,
-                    "twitter_actions_count": 0,
-                    "reddit_actions_count": 0,
-                    "total_actions_count": 0,
-                }
-            })
-        
+    run_state = SimulationRunner.get_run_state(simulation_id)
+    
+    if not run_state:
         return jsonify({
             "success": True,
-            "data": run_state.to_dict()
+            "data": {
+                "simulation_id": simulation_id,
+                "runner_status": "idle",
+                "current_round": 0,
+                "total_rounds": 0,
+                "progress_percent": 0,
+                "twitter_actions_count": 0,
+                "reddit_actions_count": 0,
+                "total_actions_count": 0,
+            }
         })
-        
-    except Exception as e:
-        logger.error(f"获取运行状态失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    
+    return jsonify({
+        "success": True,
+        "data": run_state.to_dict()
+    })
 
 
 @simulation_bp.route('/<simulation_id>/run-status/detail', methods=['GET'])
@@ -2054,68 +1155,59 @@ def get_run_status_detail(simulation_id: str):
             }
         }
     """
-    try:
-        run_state = SimulationRunner.get_run_state(simulation_id)
-        platform_filter = request.args.get('platform')
-        
-        if not run_state:
-            return jsonify({
-                "success": True,
-                "data": {
-                    "simulation_id": simulation_id,
-                    "runner_status": "idle",
-                    "all_actions": [],
-                    "twitter_actions": [],
-                    "reddit_actions": []
-                }
-            })
-        
-        # 获取完整的动作列表
-        all_actions = SimulationRunner.get_all_actions(
-            simulation_id=simulation_id,
-            platform=platform_filter
-        )
-        
-        # 分平台获取动作
-        twitter_actions = SimulationRunner.get_all_actions(
-            simulation_id=simulation_id,
-            platform="twitter"
-        ) if not platform_filter or platform_filter == "twitter" else []
-        
-        reddit_actions = SimulationRunner.get_all_actions(
-            simulation_id=simulation_id,
-            platform="reddit"
-        ) if not platform_filter or platform_filter == "reddit" else []
-        
-        # 获取当前轮次的动作（recent_actions 只展示最新一轮）
-        current_round = run_state.current_round
-        recent_actions = SimulationRunner.get_all_actions(
-            simulation_id=simulation_id,
-            platform=platform_filter,
-            round_num=current_round
-        ) if current_round > 0 else []
-        
-        # 获取基础状态信息
-        result = run_state.to_dict()
-        result["all_actions"] = [a.to_dict() for a in all_actions]
-        result["twitter_actions"] = [a.to_dict() for a in twitter_actions]
-        result["reddit_actions"] = [a.to_dict() for a in reddit_actions]
-        result["rounds_count"] = len(run_state.rounds)
-        # recent_actions 只展示当前最新一轮两个平台的内容
-        result["recent_actions"] = [a.to_dict() for a in recent_actions]
-        
+    run_state = SimulationRunner.get_run_state(simulation_id)
+    platform_filter = request.args.get('platform')
+    
+    if not run_state:
         return jsonify({
             "success": True,
-            "data": result
+            "data": {
+                "simulation_id": simulation_id,
+                "runner_status": "idle",
+                "all_actions": [],
+                "twitter_actions": [],
+                "reddit_actions": []
+            }
         })
-        
-    except Exception as e:
-        logger.error(f"获取详细状态失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    
+    # 获取完整的动作列表
+    all_actions = SimulationRunner.get_all_actions(
+        simulation_id=simulation_id,
+        platform=platform_filter
+    )
+    
+    # 分平台获取动作
+    twitter_actions = SimulationRunner.get_all_actions(
+        simulation_id=simulation_id,
+        platform="twitter"
+    ) if not platform_filter or platform_filter == "twitter" else []
+    
+    reddit_actions = SimulationRunner.get_all_actions(
+        simulation_id=simulation_id,
+        platform="reddit"
+    ) if not platform_filter or platform_filter == "reddit" else []
+    
+    # 获取当前轮次的动作（recent_actions 只展示最新一轮）
+    current_round = run_state.current_round
+    recent_actions = SimulationRunner.get_all_actions(
+        simulation_id=simulation_id,
+        platform=platform_filter,
+        round_num=current_round
+    ) if current_round > 0 else []
+    
+    # 获取基础状态信息
+    result = run_state.to_dict()
+    result["all_actions"] = [a.to_dict() for a in all_actions]
+    result["twitter_actions"] = [a.to_dict() for a in twitter_actions]
+    result["reddit_actions"] = [a.to_dict() for a in reddit_actions]
+    result["rounds_count"] = len(run_state.rounds)
+    # recent_actions 只展示当前最新一轮两个平台的内容
+    result["recent_actions"] = [a.to_dict() for a in recent_actions]
+    
+    return jsonify({
+        "success": True,
+        "data": result
+    })
 
 
 @simulation_bp.route('/<simulation_id>/actions', methods=['GET'])
@@ -2139,37 +1231,28 @@ def get_simulation_actions(simulation_id: str):
             }
         }
     """
-    try:
-        limit = request.args.get('limit', 100, type=int)
-        offset = request.args.get('offset', 0, type=int)
-        platform = request.args.get('platform')
-        agent_id = request.args.get('agent_id', type=int)
-        round_num = request.args.get('round_num', type=int)
-        
-        actions = SimulationRunner.get_actions(
-            simulation_id=simulation_id,
-            limit=limit,
-            offset=offset,
-            platform=platform,
-            agent_id=agent_id,
-            round_num=round_num
-        )
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "count": len(actions),
-                "actions": [a.to_dict() for a in actions]
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"获取动作历史失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+    platform = request.args.get('platform')
+    agent_id = request.args.get('agent_id', type=int)
+    round_num = request.args.get('round_num', type=int)
+    
+    actions = SimulationRunner.get_actions(
+        simulation_id=simulation_id,
+        limit=limit,
+        offset=offset,
+        platform=platform,
+        agent_id=agent_id,
+        round_num=round_num
+    )
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "count": len(actions),
+            "actions": [a.to_dict() for a in actions]
+        }
+    })
 
 
 @simulation_bp.route('/<simulation_id>/timeline', methods=['GET'])
@@ -2185,31 +1268,22 @@ def get_simulation_timeline(simulation_id: str):
     
     返回每轮的汇总信息
     """
-    try:
-        start_round = request.args.get('start_round', 0, type=int)
-        end_round = request.args.get('end_round', type=int)
-        
-        timeline = SimulationRunner.get_timeline(
-            simulation_id=simulation_id,
-            start_round=start_round,
-            end_round=end_round
-        )
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "rounds_count": len(timeline),
-                "timeline": timeline
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"获取时间线失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    start_round = request.args.get('start_round', 0, type=int)
+    end_round = request.args.get('end_round', type=int)
+    
+    timeline = SimulationRunner.get_timeline(
+        simulation_id=simulation_id,
+        start_round=start_round,
+        end_round=end_round
+    )
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "rounds_count": len(timeline),
+            "timeline": timeline
+        }
+    })
 
 
 @simulation_bp.route('/<simulation_id>/agent-stats', methods=['GET'])
@@ -2219,24 +1293,15 @@ def get_agent_stats(simulation_id: str):
     
     用于前端展示Agent活跃度排行、动作分布等
     """
-    try:
-        stats = SimulationRunner.get_agent_stats(simulation_id)
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "agents_count": len(stats),
-                "stats": stats
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"获取Agent统计失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+    stats = SimulationRunner.get_agent_stats(simulation_id)
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "agents_count": len(stats),
+            "stats": stats
+        }
+    })
 
 
 # ============== 数据库查询接口 ==============
@@ -2253,67 +1318,58 @@ def get_simulation_posts(simulation_id: str):
     
     返回帖子列表（从SQLite数据库读取）
     """
-    try:
-        platform = request.args.get('platform') or _get_default_platform(simulation_id)
-        limit = request.args.get('limit', 50, type=int)
-        offset = request.args.get('offset', 0, type=int)
+    platform = request.args.get('platform') or _get_default_platform(simulation_id)
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
 
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
 
-        db_file = f"{platform}_simulation.db"
-        db_path = os.path.join(sim_dir, db_file)
-        
-        if not os.path.exists(db_path):
-            return jsonify({
-                "success": True,
-                "data": {
-                    "platform": platform,
-                    "count": 0,
-                    "posts": [],
-                    "message": t('api.dbNotExist')
-                }
-            })
-        
-        import sqlite3
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        
-        try:
-            cursor.execute("""
-                SELECT * FROM post 
-                ORDER BY created_at DESC 
-                LIMIT ? OFFSET ?
-            """, (limit, offset))
-            
-            posts = [dict(row) for row in cursor.fetchall()]
-            
-            cursor.execute("SELECT COUNT(*) FROM post")
-            total = cursor.fetchone()[0]
-            
-        except sqlite3.OperationalError:
-            posts = []
-            total = 0
-        
-        conn.close()
-        
+    db_file = f"{platform}_simulation.db"
+    db_path = os.path.join(sim_dir, db_file)
+    
+    if not os.path.exists(db_path):
         return jsonify({
             "success": True,
             "data": {
                 "platform": platform,
-                "total": total,
-                "count": len(posts),
-                "posts": posts
+                "count": 0,
+                "posts": [],
+                "message": t('api.dbNotExist')
             }
         })
+    
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute("""
+            SELECT * FROM post 
+            ORDER BY created_at DESC 
+            LIMIT ? OFFSET ?
+        """, (limit, offset))
         
-    except Exception as e:
-        logger.error(f"获取帖子失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        posts = [dict(row) for row in cursor.fetchall()]
+        
+        cursor.execute("SELECT COUNT(*) FROM post")
+        total = cursor.fetchone()[0]
+        
+    except sqlite3.OperationalError:
+        posts = []
+        total = 0
+    
+    conn.close()
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "platform": platform,
+            "total": total,
+            "count": len(posts),
+            "posts": posts
+        }
+    })
 
 
 @simulation_bp.route('/<simulation_id>/comments', methods=['GET'])
@@ -2327,70 +1383,68 @@ def get_simulation_comments(simulation_id: str):
         limit: 返回数量
         offset: 偏移量
     """
-    try:
-        platform = request.args.get('platform') or _get_default_platform(simulation_id)
-        post_id = request.args.get('post_id')
-        limit = request.args.get('limit', 50, type=int)
-        offset = request.args.get('offset', 0, type=int)
+    platform = request.args.get('platform') or _get_default_platform(simulation_id)
+    post_id = request.args.get('post_id')
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
 
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
-        
-        db_path = os.path.join(sim_dir, f"{platform}_simulation.db")
-        
-        if not os.path.exists(db_path):
-            return jsonify({
-                "success": True,
-                "data": {
-                    "count": 0,
-                    "comments": []
-                }
-            })
-        
-        import sqlite3
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        
-        try:
-            if post_id:
-                cursor.execute("""
-                    SELECT * FROM comment 
-                    WHERE post_id = ?
-                    ORDER BY created_at DESC 
-                    LIMIT ? OFFSET ?
-                """, (post_id, limit, offset))
-            else:
-                cursor.execute("""
-                    SELECT * FROM comment 
-                    ORDER BY created_at DESC 
-                    LIMIT ? OFFSET ?
-                """, (limit, offset))
-            
-            comments = [dict(row) for row in cursor.fetchall()]
-            
-        except sqlite3.OperationalError:
-            comments = []
-        
-        conn.close()
-        
+    sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    
+    db_path = os.path.join(sim_dir, f"{platform}_simulation.db")
+    
+    if not os.path.exists(db_path):
         return jsonify({
             "success": True,
             "data": {
-                "count": len(comments),
-                "comments": comments
+                "count": 0,
+                "comments": []
             }
         })
+    
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    
+    try:
+        if post_id:
+            cursor.execute("""
+                SELECT * FROM comment 
+                WHERE post_id = ?
+                ORDER BY created_at DESC 
+                LIMIT ? OFFSET ?
+            """, (post_id, limit, offset))
+        else:
+            cursor.execute("""
+                SELECT * FROM comment 
+                ORDER BY created_at DESC 
+                LIMIT ? OFFSET ?
+            """, (limit, offset))
         
-    except Exception as e:
-        logger.error(f"获取评论失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+        comments = [dict(row) for row in cursor.fetchall()]
+        
+    except sqlite3.OperationalError:
+        comments = []
+    
+    conn.close()
+    
+    return jsonify({
+        "success": True,
+        "data": {
+            "count": len(comments),
+            "comments": comments
+        }
+    })
 
 
 # ============== Interview 采访接口 ==============
+
+def _interview_reply(result: dict):
+    reply = {"success": result["success"], "data": result}
+    if not result["success"]:
+        reply["error"] = result["error"]  # where every other endpoint has it
+    return jsonify(reply)
+
 
 @simulation_bp.route('/interview', methods=['POST'])
 def interview_agent():
@@ -2495,30 +1549,17 @@ def interview_agent():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
-        
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,
             "error": str(e)
         }), 400
-        
     except TimeoutError as e:
         return jsonify({
             "success": False,
             "error": t('api.interviewTimeout', error=str(e))
         }), 504
-        
-    except Exception as e:
-        logger.error(f"Interview失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
 
 
 @simulation_bp.route('/interview/batch', methods=['POST'])
@@ -2633,30 +1674,17 @@ def interview_agents_batch():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
-
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,
             "error": str(e)
         }), 400
-
     except TimeoutError as e:
         return jsonify({
             "success": False,
             "error": t('api.batchInterviewTimeout', error=str(e))
         }), 504
-
-    except Exception as e:
-        logger.error(f"批量Interview失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
 
 
 @simulation_bp.route('/interview/all', methods=['POST'])
@@ -2736,30 +1764,17 @@ def interview_all_agents():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
-
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,
             "error": str(e)
         }), 400
-
     except TimeoutError as e:
         return jsonify({
             "success": False,
             "error": t('api.globalInterviewTimeout', error=str(e))
         }), 504
-
-    except Exception as e:
-        logger.error(f"全局Interview失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
 
 
 @simulation_bp.route('/interview/history', methods=['POST'])
@@ -2796,42 +1811,33 @@ def get_interview_history():
             }
         }
     """
-    try:
-        data = request.get_json() or {}
-        
-        simulation_id = data.get('simulation_id')
-        platform = data.get('platform')  # 不指定则返回两个平台的历史
-        agent_id = data.get('agent_id')
-        limit = data.get('limit', 100)
-        
-        if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-
-        history = SimulationRunner.get_interview_history(
-            simulation_id=simulation_id,
-            platform=platform,
-            agent_id=agent_id,
-            limit=limit
-        )
-
-        return jsonify({
-            "success": True,
-            "data": {
-                "count": len(history),
-                "history": history
-            }
-        })
-
-    except Exception as e:
-        logger.error(f"获取Interview历史失败: {str(e)}")
+    data = request.get_json() or {}
+    
+    simulation_id = data.get('simulation_id')
+    platform = data.get('platform')  # 不指定则返回两个平台的历史
+    agent_id = data.get('agent_id')
+    limit = data.get('limit', 100)
+    
+    if not simulation_id:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.requireSimulationId')
+        }), 400
+
+    history = SimulationRunner.get_interview_history(
+        simulation_id=simulation_id,
+        platform=platform,
+        agent_id=agent_id,
+        limit=limit
+    )
+
+    return jsonify({
+        "success": True,
+        "data": {
+            "count": len(history),
+            "history": history
+        }
+    })
 
 
 @simulation_bp.route('/env-status', methods=['POST'])
@@ -2858,45 +1864,38 @@ def get_env_status():
             }
         }
     """
-    try:
-        data = request.get_json() or {}
-        
-        simulation_id = data.get('simulation_id')
-        
-        if not simulation_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.requireSimulationId')
-            }), 400
-
-        env_alive = SimulationRunner.check_env_alive(simulation_id)
-        
-        # 获取更详细的状态信息
-        env_status = SimulationRunner.get_env_status_detail(simulation_id)
-
-        if env_alive:
-            message = t('api.envRunning')
-        else:
-            message = t('api.envNotRunningShort')
-
-        return jsonify({
-            "success": True,
-            "data": {
-                "simulation_id": simulation_id,
-                "env_alive": env_alive,
-                "twitter_available": env_status.get("twitter_available", False),
-                "reddit_available": env_status.get("reddit_available", False),
-                "message": message
-            }
-        })
-
-    except Exception as e:
-        logger.error(f"获取环境状态失败: {str(e)}")
+    data = request.get_json() or {}
+    
+    simulation_id = data.get('simulation_id')
+    
+    if not simulation_id:
         return jsonify({
             "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
+            "error": t('api.requireSimulationId')
+        }), 400
+
+    env_alive = SimulationRunner.check_env_alive(simulation_id)
+    
+    # 获取更详细的状态信息
+    env_status = SimulationRunner.get_env_status_detail(simulation_id)
+
+    if env_alive:
+        message = t('api.envRunning')
+    else:
+        message = t('api.envNotRunningShort')
+
+    return jsonify({
+        "success": True,
+        "data": {
+            "simulation_id": simulation_id,
+            "env_alive": env_alive,
+            "twitter_available": env_status.get("twitter_available", False),
+            "reddit_available": env_status.get("reddit_available", False),
+            # 多少分钟没有采访就自动关闭，0 表示不会自动关
+            "idle_minutes": env_status.get("idle_minutes"),
+            "message": message
+        }
+    })
 
 
 @simulation_bp.route('/close-env', methods=['POST'])
@@ -2942,28 +1941,12 @@ def close_simulation_env():
             timeout=timeout
         )
         
-        # 更新模拟状态
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        if state:
-            state.status = SimulationStatus.COMPLETED
-            manager._save_simulation_state(state)
-        
         return jsonify({
             "success": result.get("success", False),
             "data": result
         })
-        
     except ValueError as e:
         return jsonify({
             "success": False,
             "error": str(e)
         }), 400
-        
-    except Exception as e:
-        logger.error(f"关闭环境失败: {str(e)}")
-        return jsonify({
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500

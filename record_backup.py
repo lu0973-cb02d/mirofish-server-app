@@ -33,6 +33,14 @@ BINDINGS_MEMBER = "studio/zep_bindings.json"
 _LOCKS = {}
 _LOCKS_GUARD = threading.Lock()
 _LOCK_DEPTH = threading.local()
+PRE_RESTORE_RETAIN = 5
+_STAMP = r"(\d{8}-\d{6})-[0-9a-f]{8}"
+# (exact name, is a directory). Anything renamed by the user no longer matches.
+_RESTORE_COPIES = (
+    (re.compile(rf"records-pre-restore-{_STAMP}\.zip"), False),
+    (re.compile(rf"before-restore-{_STAMP}"), True),
+    (re.compile(rf"before-restore-{_STAMP}\.zep_bindings\.json"), False),
+)
 
 
 def _paths(root=None):
@@ -128,6 +136,10 @@ def _record_files(uploads, *, include_wal=False):
         relative = source.relative_to(uploads).as_posix()
         _safe_relative(relative)
         if source.name == ".gitkeep":
+            continue
+        # In-flight atomic writes (".name.<random>.tmp") are replaced or removed
+        # within moments; archiving one would race with that rename.
+        if source.name.startswith(".") and source.name.endswith(".tmp"):
             continue
         if source.name.endswith(("-wal", "-shm")):
             database = source.with_name(source.name.rsplit("-", 1)[0])
@@ -414,9 +426,29 @@ def _restore_backup(path, *, root=None):
             if previous is not None and previous.exists():
                 os.replace(previous, uploads)
             raise
+    # Only reached after a successful swap: a failed restore keeps every copy.
+    _prune_restore_copies(archives, {path.name} | ({previous.name, f"{previous.name}.zep_bindings.json"}
+                                                   if previous is not None else set()))
     notes, missing = _restore_notes(base, mapping)
     return {**manifest, "restore_notes": notes, "missing_zep_profile_ids": missing,
             "zep_bindings_restored": mapping is not None}, previous
+
+
+def _prune_restore_copies(archives, protected):
+    """Keep the newest copies of each kind, always including this restore's own."""
+    for pattern, directory in _RESTORE_COPIES:
+        try:
+            found = [(item.name in protected, match[1], item.stat().st_mtime_ns, item.name, item)
+                     for item in archives.iterdir()
+                     if (match := pattern.fullmatch(item.name)) and not item.is_symlink()
+                     and item.is_dir() == directory]
+        except OSError:
+            continue
+        for *_, item in sorted(found, reverse=True)[PRE_RESTORE_RETAIN:]:
+            try:
+                shutil.rmtree(item) if directory else item.unlink()
+            except OSError:
+                pass  # The restore itself succeeded; retry after the next one.
 
 
 def list_backups(*, root: str | Path | None = None) -> list[Path]:

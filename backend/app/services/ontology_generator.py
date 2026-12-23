@@ -12,6 +12,7 @@ from ..utils.locale import get_language_instruction
 from ..utils.file_parser import split_text_into_chunks
 from ..utils.ontology import (
     MAX_ONTOLOGY_TYPES,
+    entity_kind,
     normalize_ontology_attributes,
     normalize_ontology_source_targets,
 )
@@ -81,6 +82,7 @@ ONTOLOGY_SYSTEM_PROMPT = """你是一个专业的知识图谱本体设计专家�
     "entity_types": [
         {
             "name": "实体类型名称（英文，PascalCase）",
+            "kind": "person 或 organization",
             "description": "简短描述（英文，不超过100字符）",
             "attributes": [
                 {
@@ -134,6 +136,10 @@ B. **具体类型（8个，根据文本内容设计）**：
 - 从文本中识别出高频出现或关键的角色类型
 - 每个具体类型应该有明确的边界，避免重叠
 - description 必须清晰说明这个类型和兜底类型的区别
+
+**kind 决定账号怎么说话，每个类型都要填**：
+- `person`: 这类实体是一个个具体的人，以个人身份发言（如学生、高管、律师、居民）
+- `organization`: 这类实体是机构、团体、媒体或平台，以官方账号发言（如高校、公司、协会、电视台）
 
 ### 2. 关系类型设计
 
@@ -476,6 +482,7 @@ class OntologyGenerator:
                     f"Entity type name '{original_name}' auto-converted to '{normalized_name}'"
                 )
             entity["name"] = normalized_name
+            entity["kind"] = entity_kind(normalized_name, entity.get("kind"))
             entity["attributes"] = normalize_ontology_attributes(
                 entity.get("attributes", [])
             )
@@ -500,6 +507,7 @@ class OntologyGenerator:
         # 兜底类型定义
         person_fallback = {
             "name": "Person",
+            "kind": "person",
             "description": "Any individual person not fitting other specific person types.",
             "attributes": [
                 {"name": "full_name", "type": "text", "description": "Full name of the person"},
@@ -510,6 +518,7 @@ class OntologyGenerator:
         
         organization_fallback = {
             "name": "Organization",
+            "kind": "organization",
             "description": "Any organization not fitting other specific organization types.",
             "attributes": [
                 {"name": "org_name", "type": "text", "description": "Name of the organization"},

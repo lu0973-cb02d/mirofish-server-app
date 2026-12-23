@@ -4,9 +4,14 @@ services:
       context: ../..
       dockerfile: deploy/workspace/Dockerfile
     restart: unless-stopped
+    # 停止时给引擎和推演进程留出收尾保存的时间
+    stop_grace_period: 3m
     environment:
       MIROFISH_PUBLIC_HOSTS: ${MF_HOST:?set MF_HOST}
       MF_PRICES: ${MF_PRICES:-}
+      HF_HOME: /state/huggingface
+      # 故意不写默认值：宿主机没设置时容器里也不出现，空字符串会让下载地址失效
+      HF_ENDPOINT:
     volumes:
       - state:/state
       - web:/app/web

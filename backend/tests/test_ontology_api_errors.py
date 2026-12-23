@@ -37,7 +37,7 @@ def test_ontology_api_returns_safe_truncation_error_and_failed_project(
 
     assert response.status_code == 502
     assert response.json["success"] is False
-    assert "token limit" in response.json["error"]
+    assert "输出上限" in response.json["error"]
     assert "traceback" not in response.json
 
     project_id = response.json["data"]["project_id"]

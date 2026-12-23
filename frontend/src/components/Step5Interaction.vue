@@ -1,5 +1,6 @@
 <template>
   <div class="interaction-panel">
+    <div v-if="isStale" class="report-stale" role="status">{{ $t('common.staleReport') }}</div>
     <!-- Main Split Layout -->
     <div class="main-split-layout">
       <!-- LEFT PANEL: Report Style -->
@@ -116,7 +117,7 @@
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                   <circle cx="12" cy="7" r="4"></circle>
                 </svg>
-                <span>{{ selectedAgent ? selectedAgent.username : '选择角色采访' }}</span>
+                <span>{{ nameOf(selectedAgent) || '选择角色采访' }}</span>
                 <svg class="dropdown-arrow" :class="{ open: showAgentDropdown }" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -133,9 +134,9 @@
                   @keydown.enter.prevent="selectAgent(agent, idx)"
                   @keydown.space.prevent="selectAgent(agent, idx)"
                 >
-                  <div class="agent-avatar">{{ (agent.username || 'A')[0] }}</div>
+                  <div class="agent-avatar">{{ (nameOf(agent) || 'A')[0] }}</div>
                   <div class="agent-info">
-                    <span class="agent-name">{{ agent.username }}</span>
+                    <span class="agent-name">{{ nameOf(agent) }}</span>
                     <span class="agent-role">{{ agent.profession || $t('step2.unknownProfession') }}</span>
                   </div>
                 </div>
@@ -155,6 +156,8 @@
             </button>
           </div>
         </div>
+
+        <div v-if="isClosed" class="interaction-notice closed-notice" role="status">{{ $t('step5.interviewClosed') }}</div>
 
         <!-- Chat Mode -->
         <div v-if="activeTab === 'chat'" class="chat-container">
@@ -229,11 +232,11 @@
           <!-- Agent Profile Card -->
           <div v-if="chatTarget === 'agent' && selectedAgent" class="agent-profile-card">
             <div class="profile-card-header">
-              <div class="profile-card-avatar">{{ (selectedAgent.username || 'A')[0] }}</div>
+              <div class="profile-card-avatar">{{ (nameOf(selectedAgent) || 'A')[0] }}</div>
               <div class="profile-card-info">
-                <div class="profile-card-name">{{ selectedAgent.username }}</div>
+                <div class="profile-card-name">{{ nameOf(selectedAgent) }}</div>
                 <div class="profile-card-meta">
-                  <span v-if="selectedAgent.name" class="profile-card-handle">@{{ selectedAgent.name }}</span>
+                  <span v-if="selectedAgent.username" class="profile-card-handle">@{{ selectedAgent.username }}</span>
                   <span class="profile-card-profession">{{ selectedAgent.profession || $t('step2.unknownProfession') }}</span>
                 </div>
               </div>
@@ -252,6 +255,7 @@
           </div>
 
           <!-- Chat Messages -->
+          <button v-if="chatHistory.length && !isSending" class="action-link chat-clear" @click="clearChat">清空这组对话</button>
           <div class="chat-messages" ref="chatMessages">
             <div v-if="chatHistory.length === 0" class="chat-empty">
               <div class="empty-icon">
@@ -264,28 +268,28 @@
               </p>
             </div>
             <div 
-              v-for="(msg, idx) in chatHistory" 
-              :key="idx"
+              v-for="msg in chatHistory" 
+              :key="msg.id"
               class="chat-message"
               :class="msg.role"
             >
               <div class="message-avatar">
                 <span v-if="msg.role === 'user'">U</span>
-                <span v-else>{{ msg.role === 'assistant' && chatTarget === 'report_agent' ? 'R' : (selectedAgent?.username?.[0] || 'A') }}</span>
+                <span v-else>{{ msg.role === 'assistant' && chatTarget === 'report_agent' ? 'R' : (nameOf(selectedAgent) || 'A')[0] }}</span>
               </div>
               <div class="message-content">
                 <div class="message-header">
                   <span class="sender-name">
-                    {{ msg.role === 'user' ? '你' : (chatTarget === 'report_agent' ? '报告助手' : (selectedAgent?.username || '角色')) }}
+                    {{ msg.role === 'user' ? '你' : (chatTarget === 'report_agent' ? '报告助手' : (nameOf(selectedAgent) || '角色')) }}
                   </span>
-                  <span class="message-time">{{ formatTime(msg.timestamp) }}</span>
+                  <span class="message-time">{{ formatTime(msg.time) }}</span>
                 </div>
                 <div class="message-text" v-html="renderMarkdown(msg.content)"></div>
               </div>
             </div>
-            <div v-if="isSending" class="chat-message assistant">
+            <div v-if="sendingTo === currentThread" class="chat-message assistant">
               <div class="message-avatar">
-                <span>{{ chatTarget === 'report_agent' ? 'R' : (selectedAgent?.username?.[0] || 'A') }}</span>
+                <span>{{ chatTarget === 'report_agent' ? 'R' : (nameOf(selectedAgent) || 'A')[0] }}</span>
               </div>
               <div class="message-content">
                 <div class="typing-indicator">
@@ -305,7 +309,7 @@
               aria-label="向当前对话对象提问"
               :placeholder="$t('step5.chatInputPlaceholder')"
               @keydown.enter.exact.prevent="sendMessage"
-              :disabled="isSending || (!selectedAgent && chatTarget === 'agent')"
+              :disabled="isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
               rows="1"
               ref="chatInputRef"
             ></textarea>
@@ -313,7 +317,7 @@
               class="send-btn"
               aria-label="发送问题"
               @click="sendMessage"
-              :disabled="!chatInput.trim() || isSending || (!selectedAgent && chatTarget === 'agent')"
+              :disabled="!chatInput.trim() || isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="22" y1="2" x2="11" y2="13"></line>
@@ -345,9 +349,9 @@
                     :checked="selectedAgents.has(idx)"
                     @change="toggleAgentSelection(idx)"
                   >
-                  <div class="checkbox-avatar">{{ (agent.username || 'A')[0] }}</div>
+                  <div class="checkbox-avatar">{{ (nameOf(agent) || 'A')[0] }}</div>
                   <div class="checkbox-info">
-                    <span class="checkbox-name">{{ agent.username }}</span>
+                    <span class="checkbox-name">{{ nameOf(agent) }}</span>
                     <span class="checkbox-role">{{ agent.profession || $t('step2.unknownProfession') }}</span>
                   </div>
                   <div class="checkbox-indicator">
@@ -379,7 +383,7 @@
 
             <button 
               class="survey-submit-btn"
-              :disabled="selectedAgents.size === 0 || !surveyQuestion.trim() || isSurveying"
+              :disabled="selectedAgents.size === 0 || !surveyQuestion.trim() || isSurveying || isClosed"
               @click="submitSurvey"
             >
               <span v-if="isSurveying" class="loading-spinner"></span>
@@ -403,7 +407,7 @@
                   <div class="result-avatar">{{ (result.agent_name || 'A')[0] }}</div>
                   <div class="result-info">
                     <span class="result-name">{{ result.agent_name }}</span>
-                    <span class="result-role">{{ result.profession || $t('step2.unknownProfession') }}</span>
+                    <span class="result-role">{{ professionOf(result.agent_name) || $t('step2.unknownProfession') }}</span>
                   </div>
                 </div>
                 <div class="result-question">
@@ -427,8 +431,9 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { chatWithReport, getReport, getAgentLog } from '../api/report'
-import { interviewAgents, getSimulationProfilesRealtime } from '../api/simulation'
+import { addChatMessages, chatWithReport, clearChatThread, getAgentLog, getChats, getReport } from '../api/report'
+import { getEnvStatus, getSimulationProfilesRealtime, interviewAgents } from '../api/simulation'
+import { createSaver, interviewAnswer, lastSurvey, mergeThread, newMessage } from '../utils/chatThreads'
 import { renderReportMarkdown } from '../utils/reportMarkdown'
 
 const { t } = useI18n()
@@ -448,12 +453,18 @@ const selectedAgent = ref(null)
 const selectedAgentIndex = ref(null)
 const showFullProfile = ref(true)
 const showToolsDetail = ref(true)
+const envAlive = ref(null) // 还不知道时不拦着
+const isClosed = computed(() => envAlive.value === false && (activeTab.value === 'survey' || chatTarget.value === 'agent'))
 
 // Chat State
 const chatInput = ref('')
-const chatHistory = ref([])
-const chatHistoryCache = ref({}) // 缓存所有对话记录: { 'report_agent': [], 'agent_0': [], 'agent_1': [], ... }
-const isSending = ref(false)
+const threads = ref({}) // 每个对象一组对话，和服务器上的记录一致
+const saver = createSaver(
+  (thread, messages) => addChatMessages(props.reportId, thread, messages),
+  thread => clearChatThread(props.reportId, thread)
+)
+const sendingTo = ref(null) // 正在等哪一组的回答
+const isSending = computed(() => sendingTo.value !== null)
 const chatMessages = ref(null)
 const chatInputRef = ref(null)
 
@@ -466,6 +477,7 @@ const surveyError = ref('')
 
 // Report Data
 const reportOutline = ref(null)
+const isStale = ref(false)
 const generatedSections = ref({})
 const collapsedSections = ref(new Set())
 const currentSectionIndex = ref(null)
@@ -473,6 +485,12 @@ const profiles = ref([])
 const reportLoadError = ref('')
 const isLoadingReport = ref(false)
 let reportLoadRevision = 0
+
+const currentThread = computed(() => {
+  if (chatTarget.value === 'report_agent') return 'report'
+  return selectedAgentIndex.value === null ? '' : `agent-${selectedAgentIndex.value}` // 还没选角色时为空
+})
+const chatHistory = computed(() => threads.value[currentThread.value] || [])
 
 // Helper Methods
 const isSectionCompleted = (sectionIndex) => {
@@ -506,29 +524,43 @@ const selectChatTarget = (target) => {
   }
 }
 
-// 保存当前对话记录到缓存
-const saveChatHistory = () => {
-  if (chatHistory.value.length === 0) return
-  
-  if (chatTarget.value === 'report_agent') {
-    chatHistoryCache.value['report_agent'] = [...chatHistory.value]
-  } else if (selectedAgentIndex.value !== null) {
-    chatHistoryCache.value[`agent_${selectedAgentIndex.value}`] = [...chatHistory.value]
+// 出错提示只在这一页显示，不存到服务器，也不当作对话内容再发给模型
+const addMessages = (thread, ...messages) => {
+  threads.value[thread] = [...(threads.value[thread] || []), ...messages]
+  if (!messages[0].error) saver.save(thread, ...messages)
+}
+
+const loadChats = async () => {
+  try {
+    const { data } = await getChats(props.reportId)
+    for (const [thread, messages] of Object.entries(data.threads)) {
+      threads.value[thread] = mergeThread(messages, threads.value[thread])
+    }
+    if (!surveyResults.value.length) surveyResults.value = lastSurvey(threads.value.survey)
+    scrollToBottom()
+  } catch (err) {
+    addLog(t('log.loadChatsFailed', { error: err.message }))
+  }
+}
+
+const clearChat = async () => {
+  if (!window.confirm('清空这组对话？服务器上的记录也会删除，不能恢复。')) return
+  const thread = currentThread.value
+  const cleared = chatHistory.value
+  try {
+    await saver.clear(thread)
+    threads.value[thread] = threads.value[thread].filter(msg => !cleared.includes(msg))
+  } catch (err) {
+    addMessages(thread, newMessage('assistant', t('step5.errorOccurred', { error: err.message }), { error: true }))
   }
 }
 
 const selectReportAgentChat = () => {
-  // 保存当前对话记录
-  saveChatHistory()
-  
   activeTab.value = 'chat'
   chatTarget.value = 'report_agent'
   selectedAgent.value = null
   selectedAgentIndex.value = null
   showAgentDropdown.value = false
-  
-  // 恢复 Report Agent 的对话记录
-  chatHistory.value = chatHistoryCache.value['report_agent'] || []
 }
 
 const selectSurveyTab = () => {
@@ -547,17 +579,11 @@ const toggleAgentDropdown = () => {
 }
 
 const selectAgent = (agent, idx) => {
-  // 保存当前对话记录
-  saveChatHistory()
-  
   selectedAgent.value = agent
   selectedAgentIndex.value = idx
   chatTarget.value = 'agent'
   showAgentDropdown.value = false
-  
-  // 恢复该 Agent 的对话记录
-  chatHistory.value = chatHistoryCache.value[`agent_${idx}`] || []
-  addLog(t('log.selectChatTarget', { name: agent.username }))
+  addLog(t('log.selectChatTarget', { name: nameOf(agent) }))
 }
 
 const formatTime = (timestamp) => {
@@ -576,135 +602,63 @@ const formatTime = (timestamp) => {
 const renderMarkdown = (content) => renderReportMarkdown(content, { stripLeadingSectionHeading: true })
 // Chat Methods
 const sendMessage = async () => {
-  if (!chatInput.value.trim() || isSending.value) return
-  
-  const message = chatInput.value.trim()
+  const text = chatInput.value.trim()
+  if (!text || isSending.value) return
   chatInput.value = ''
   
-  // Add user message
-  chatHistory.value.push({
-    role: 'user',
-    content: message,
-    timestamp: new Date().toISOString()
-  })
-  
+  // 等回答时可以切换对象，回答仍放回提问的那一组
+  const thread = currentThread.value
+  const earlier = chatHistory.value.filter(msg => !msg.error)
+  addMessages(thread, newMessage('user', text))
+  sendingTo.value = thread
   scrollToBottom()
-  isSending.value = true
   
   try {
-    if (chatTarget.value === 'report_agent') {
-      await sendToReportAgent(message)
-    } else {
-      await sendToAgent(message)
-    }
+    const answer = thread === 'report' ? await askReportAgent(text, earlier) : await askAgent(text, earlier)
+    addMessages(thread, newMessage('assistant', answer))
   } catch (err) {
     addLog(t('log.sendFailed', { error: err.message }))
-    chatHistory.value.push({
-      role: 'assistant',
-      content: t('step5.errorOccurred', { error: err.message }),
-      timestamp: new Date().toISOString()
-    })
+    addMessages(thread, newMessage('assistant', t('step5.errorOccurred', { error: err.message }), { error: true }))
+    if (thread !== 'report') checkEnv()
   } finally {
-    isSending.value = false
+    sendingTo.value = null
     scrollToBottom()
-    // 自动保存对话记录到缓存
-    saveChatHistory()
   }
 }
 
-const sendToReportAgent = async (message) => {
-  addLog(t('log.sendToReportAgent', { message: message.substring(0, 50) }))
-  
-  // Build chat history for API
-  const historyForApi = chatHistory.value
-    .slice(0, -1)
-    .slice(-10) // Keep last 10 messages
-    .map(msg => ({
-      role: msg.role,
-      content: msg.content
-    }))
-  
-  const res = await chatWithReport({
+const askReportAgent = async (text, earlier) => {
+  addLog(t('log.sendToReportAgent', { message: text.substring(0, 50) }))
+  const { data } = await chatWithReport({
     simulation_id: props.simulationId,
-    message: message,
-    chat_history: historyForApi
+    message: text,
+    chat_history: earlier.slice(-10).map(({ role, content }) => ({ role, content }))
   })
-  
-  if (res.success && res.data) {
-    chatHistory.value.push({
-      role: 'assistant',
-      content: res.data.response || res.data.answer || t('step5.noResponse'),
-      timestamp: new Date().toISOString()
-    })
-    addLog(t('log.reportAgentReplied'))
-  } else {
-    throw new Error(res.error || t('step5.requestFailed'))
-  }
+  addLog(t('log.reportAgentReplied'))
+  return data.response || t('step5.noResponse')
 }
 
-const sendToAgent = async (message) => {
-  if (!selectedAgent.value || selectedAgentIndex.value === null) {
-    throw new Error(t('step5.selectAgentFirst'))
+const askAgent = async (text, earlier) => {
+  const agent = selectedAgent.value
+  const agentIndex = selectedAgentIndex.value
+  addLog(t('log.sendToAgent', { name: nameOf(agent), message: text.substring(0, 50) }))
+  
+  let prompt = text
+  if (earlier.length) {
+    const context = earlier.slice(-6).map(msg => `${msg.role === 'user' ? '提问者' : '你'}：${msg.content}`).join('\n')
+    prompt = `以下是我们之前的对话：\n${context}\n\n现在我的新问题是：${text}`
   }
-  
-  addLog(t('log.sendToAgent', { name: selectedAgent.value.username, message: message.substring(0, 50) }))
-  
-  // Build prompt with chat history
-  let prompt = message
-  if (chatHistory.value.length > 1) {
-    const historyContext = chatHistory.value
-      .slice(0, -1)
-      .slice(-6)
-      .map(msg => `${msg.role === 'user' ? '提问者' : '你'}：${msg.content}`)
-      .join('\n')
-    prompt = `以下是我们之前的对话：\n${historyContext}\n\n现在我的新问题是：${message}`
-  }
-  
-  const res = await interviewAgents({
+  const { data } = await interviewAgents({
     simulation_id: props.simulationId,
-    interviews: [{
-      agent_id: selectedAgentIndex.value,
-      prompt: prompt
-    }]
+    interviews: [{ agent_id: agentIndex, prompt }]
   })
-  
-  if (res.success && res.data) {
-    // 正确的数据路径: res.data.result.results 是一个对象字典
-    // 格式: {"twitter_0": {...}, "reddit_0": {...}} 或单平台 {"reddit_0": {...}}
-    const resultData = res.data.result || res.data
-    const resultsDict = resultData.results || resultData
-    
-    // 将对象字典转换为数组，优先获取 reddit 平台的回复
-    let responseContent = null
-    const agentId = selectedAgentIndex.value
-    
-    if (typeof resultsDict === 'object' && !Array.isArray(resultsDict)) {
-      // 优先使用 reddit 平台回复，其次 twitter
-      const redditKey = `reddit_${agentId}`
-      const twitterKey = `twitter_${agentId}`
-      const agentResult = resultsDict[redditKey] || resultsDict[twitterKey] || Object.values(resultsDict)[0]
-      if (agentResult) {
-        responseContent = agentResult.response || agentResult.answer
-      }
-    } else if (Array.isArray(resultsDict) && resultsDict.length > 0) {
-      // 兼容数组格式
-      responseContent = resultsDict[0].response || resultsDict[0].answer
-    }
-    
-    if (responseContent) {
-      chatHistory.value.push({
-        role: 'assistant',
-        content: responseContent,
-        timestamp: new Date().toISOString()
-      })
-      addLog(t('log.agentReplied', { name: selectedAgent.value.username }))
-    } else {
-      throw new Error(t('step5.noResponse'))
-    }
-  } else {
-    throw new Error(res.error || t('step5.requestFailed'))
-  }
+  const answer = interviewAnswer(data, agentIndex)
+  if (!answer.text) throw new Error(answer.reason || t('step5.noResponse'))
+  addLog(t('log.agentReplied', { name: nameOf(agent) }))
+  return answer.text
 }
+
+const checkEnv = () => getEnvStatus({ simulation_id: props.simulationId })
+  .then(({ data }) => { envAlive.value = !!data?.env_alive }, () => {})
 
 const scrollToBottom = () => {
   nextTick(() => {
@@ -735,72 +689,34 @@ const clearAgentSelection = () => {
   selectedAgents.value = new Set()
 }
 
+const nameOf = agent => agent?.name || agent?.username || ''
+// 旧的问卷记录里存的是带编号的用户名
+const professionOf = name => profiles.value.find(agent => agent.name === name || agent.username === name)?.profession
+
 const submitSurvey = async () => {
-  if (isSurveying.value || selectedAgents.value.size === 0 || !surveyQuestion.value.trim()) return
+  const question = surveyQuestion.value.trim()
+  if (isSurveying.value || selectedAgents.value.size === 0 || !question) return
   
+  const asked = newMessage('user', question) // 记录按时间排，问题要排在回答前面
   isSurveying.value = true
   surveyError.value = ''
   addLog(t('log.sendSurvey', { count: selectedAgents.value.size }))
   
   try {
-    const interviews = Array.from(selectedAgents.value).map(idx => ({
-      agent_id: idx,
-      prompt: surveyQuestion.value.trim()
-    }))
-    
-    const res = await interviewAgents({
-      simulation_id: props.simulationId,
-      interviews: interviews
+    const interviews = Array.from(selectedAgents.value).map(idx => ({ agent_id: idx, prompt: question }))
+    const { data } = await interviewAgents({ simulation_id: props.simulationId, interviews })
+    const replies = interviews.map(({ agent_id: idx }) => {
+      const answer = interviewAnswer(data, idx)
+      return newMessage('assistant', answer.text || (answer.reason ? `没有答上来：${answer.reason}` : t('step5.noResponse')),
+        { who: nameOf(profiles.value[idx]) || `角色 ${idx}`, ...(answer.text ? {} : { error: true }) })
     })
-    
-    if (res.success && res.data) {
-      // 正确的数据路径: res.data.result.results 是一个对象字典
-      // 格式: {"twitter_0": {...}, "reddit_0": {...}, "twitter_1": {...}, ...}
-      const resultData = res.data.result || res.data
-      const resultsDict = resultData.results || resultData
-      
-      // 将对象字典转换为数组格式
-      const surveyResultsList = []
-      
-      for (const interview of interviews) {
-        const agentIdx = interview.agent_id
-        const agent = profiles.value[agentIdx]
-        
-        // 优先使用 reddit 平台回复，其次 twitter
-        let responseContent = t('step5.noResponse')
-
-        if (typeof resultsDict === 'object' && !Array.isArray(resultsDict)) {
-          const redditKey = `reddit_${agentIdx}`
-          const twitterKey = `twitter_${agentIdx}`
-          const agentResult = resultsDict[redditKey] || resultsDict[twitterKey]
-          if (agentResult) {
-            responseContent = agentResult.response || agentResult.answer || t('step5.noResponse')
-          }
-        } else if (Array.isArray(resultsDict)) {
-          // 兼容数组格式
-          const matchedResult = resultsDict.find(r => r.agent_id === agentIdx)
-          if (matchedResult) {
-            responseContent = matchedResult.response || matchedResult.answer || t('step5.noResponse')
-          }
-        }
-        
-        surveyResultsList.push({
-          agent_id: agentIdx,
-          agent_name: agent?.username || `角色 ${agentIdx}`,
-          profession: agent?.profession,
-          question: surveyQuestion.value.trim(),
-          answer: responseContent
-        })
-      }
-      
-      surveyResults.value = surveyResultsList
-      addLog(t('log.receivedReplies', { count: surveyResults.value.length }))
-    } else {
-      throw new Error(res.error || t('step5.requestFailed'))
-    }
+    addMessages('survey', asked, ...replies)
+    surveyResults.value = lastSurvey(threads.value.survey)
+    addLog(t('log.receivedReplies', { count: replies.length }))
   } catch (err) {
-    surveyError.value = `采访请求未完成：${err.message || '暂时无法连接采访环境'}。已收到的结果仍会保留。`
+    surveyError.value = `采访请求未完成：${(err.message || '暂时无法连接采访环境').replace(/。$/, '')}。已收到的结果仍会保留。`
     addLog(t('log.surveySendFailed', { error: err.message }))
+    checkEnv()
   } finally {
     isSurveying.value = false
   }
@@ -820,6 +736,7 @@ const loadReportData = async () => {
     const reportRes = await getReport(reportId)
     if (revision !== reportLoadRevision || reportId !== props.reportId) return
     if (reportRes.success && reportRes.data) {
+      isStale.value = reportRes.data.stale === true
       if (reportRes.data.outline?.sections) {
         reportOutline.value = reportRes.data.outline
         reportRes.data.outline.sections.forEach((section, index) => {
@@ -903,19 +820,23 @@ onUnmounted(() => {
 })
 
 watch(() => props.reportId, (newId) => {
+  isStale.value = false
   if (newId) {
     loadReportData()
+    loadChats()
   }
 }, { immediate: true })
 
 watch(() => props.simulationId, (newId) => {
   if (newId) {
     loadProfiles()
+    checkEnv()
   }
 }, { immediate: true })
 </script>
 
 <style scoped>
+.report-stale { padding: 10px 24px; background: #fffaf0; border-bottom: 1px solid #efe2c0; color: #75571e; font-size: 13px; }
 .interaction-notice {
   padding: 16px;
   margin-bottom: 16px;
@@ -928,6 +849,8 @@ watch(() => props.simulationId, (newId) => {
   overflow-wrap: anywhere;
 }
 .interaction-notice p { margin: 0 0 10px; }
+.closed-notice { margin: 12px 16px 0; padding: 10px 14px; }
+.chat-clear { align-self: flex-end; margin: 10px 20px 0; }
 .interaction-notice button { min-height: 40px; padding: 8px 14px; border: 1px solid #bdd1c7; border-radius: 8px; background: white; color: #20654f; font: inherit; cursor: pointer; }
 .interaction-notice button:disabled { opacity: .55; cursor: not-allowed; }
 button:focus-visible, [role="button"]:focus-visible, textarea:focus-visible { outline: 3px solid #358c72; outline-offset: 3px; }
@@ -2121,34 +2044,16 @@ button:focus-visible, [role="button"]:focus-visible, textarea:focus-visible { ou
 /* Survey Container */
 .survey-container {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 .survey-setup {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
   padding: 24px;
   border-bottom: 1px solid #E5E7EB;
-  overflow: hidden;
 }
 
 .setup-section {
   margin-bottom: 24px;
-}
-
-.setup-section:first-child {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  min-height: 0;
-}
-
-.setup-section:last-child {
-  margin-bottom: 0;
 }
 
 .section-header {
@@ -2174,10 +2079,9 @@ button:focus-visible, [role="button"]:focus-visible, textarea:focus-visible { ou
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 10px;
-  flex: 1;
+  max-height: 300px;
   overflow-y: auto;
   padding: 4px;
-  align-content: start;
 }
 
 .agent-checkbox {
@@ -2364,8 +2268,6 @@ button:focus-visible, [role="button"]:focus-visible, textarea:focus-visible { ou
 
 /* Survey Results */
 .survey-results {
-  flex: 1;
-  overflow-y: auto;
   padding: 24px;
 }
 

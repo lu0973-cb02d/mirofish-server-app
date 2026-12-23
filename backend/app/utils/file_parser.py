@@ -3,9 +3,15 @@
 支持PDF、Markdown、TXT文件的文本提取
 """
 
-import os
+import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List
+
+from .errors import Explained
+
+
+class UnreadableFile(Explained):
+    """文件读不了。消息说明原因，可以直接给用户看"""
 
 
 def _read_text_with_fallback(file_path: str) -> str:
@@ -64,98 +70,37 @@ class FileParser:
     SUPPORTED_EXTENSIONS = {'.pdf', '.md', '.markdown', '.txt'}
     
     @classmethod
-    def is_supported(cls, file_path: str) -> bool:
-        """
-        检查文件是否为支持的格式
-        
-        Args:
-            file_path: 文件路径
-            
-        Returns:
-            如果文件格式受支持则返回 True
-        """
-        suffix = Path(file_path).suffix.lower()
-        return suffix in cls.SUPPORTED_EXTENSIONS
-    
-    @classmethod
     def extract_text(cls, file_path: str) -> str:
-        """
-        从文件中提取文本
-        
-        Args:
-            file_path: 文件路径
-            
-        Returns:
-            提取的文本内容
-        """
-        path = Path(file_path)
-        
-        if not path.exists():
-            raise FileNotFoundError(f"文件不存在: {file_path}")
-        
-        suffix = path.suffix.lower()
-        
+        """取出文件里的文字。读不了、或者里面没有文字时抛 UnreadableFile"""
+        suffix = Path(file_path).suffix.lower()
         if suffix not in cls.SUPPORTED_EXTENSIONS:
-            raise ValueError(f"不支持的文件格式: {suffix}")
-        
+            raise UnreadableFile("不支持这种格式，请用 PDF、Markdown 或 TXT 文件。")
         if suffix == '.pdf':
             return cls._extract_from_pdf(file_path)
-        elif suffix in {'.md', '.markdown'}:
-            return cls._extract_from_md(file_path)
-        elif suffix == '.txt':
-            return cls._extract_from_txt(file_path)
-        
-        raise ValueError(f"无法处理的文件格式: {suffix}")
+        text = _read_text_with_fallback(file_path)
+        if not text.strip():
+            raise UnreadableFile("文件是空的。")
+        return text
     
     @staticmethod
     def _extract_from_pdf(file_path: str) -> str:
         """从PDF提取文本"""
+        import fitz  # PyMuPDF，导入较慢，用到时才导入
+        
         try:
-            import fitz  # PyMuPDF
-        except ImportError:
-            raise ImportError("需要安装PyMuPDF: pip install PyMuPDF")
-        
-        text_parts = []
-        with fitz.open(file_path) as doc:
-            for page in doc:
-                text = page.get_text()
-                if text.strip():
-                    text_parts.append(text)
-        
-        return "\n\n".join(text_parts)
-    
-    @staticmethod
-    def _extract_from_md(file_path: str) -> str:
-        """从Markdown提取文本，支持自动编码检测"""
-        return _read_text_with_fallback(file_path)
-    
-    @staticmethod
-    def _extract_from_txt(file_path: str) -> str:
-        """从TXT提取文本，支持自动编码检测"""
-        return _read_text_with_fallback(file_path)
-    
-    @classmethod
-    def extract_from_multiple(cls, file_paths: List[str]) -> str:
-        """
-        从多个文件提取文本并合并
-        
-        Args:
-            file_paths: 文件路径列表
-            
-        Returns:
-            合并后的文本
-        """
-        all_texts = []
-        
-        for i, file_path in enumerate(file_paths, 1):
-            try:
-                text = cls.extract_text(file_path)
-                filename = Path(file_path).name
-                all_texts.append(f"=== 文档 {i}: {filename} ===\n{text}")
-            except Exception as e:
-                all_texts.append(f"=== 文档 {i}: {file_path} (提取失败: {str(e)}) ===")
-        
-        return "\n\n".join(all_texts)
+            with fitz.open(file_path) as doc:
+                if doc.needs_pass:
+                    raise UnreadableFile("文件有密码，请去掉密码后再上传。")
+                pages = [page.get_text() for page in doc]
+        except fitz.EmptyFileError as error:
+            raise UnreadableFile("文件是空的。") from error
+        except (fitz.FileDataError, RuntimeError, ValueError) as error:
+            raise UnreadableFile("文件打不开，可能已经损坏。") from error
+        text = "\n\n".join(page for page in pages if page.strip())
+        # 扫描件每页只是一张图，最多能取出页码之类的零星字符
+        if len(re.sub(r"\s", "", text)) < max(30, 10 * len(pages)):
+            raise UnreadableFile("里面几乎没有文字，多半是扫描件。请先做文字识别（OCR）再上传。")
+        return text
 
 
 def split_text_into_chunks(
@@ -188,7 +133,8 @@ def split_text_into_chunks(
             # 查找最近的句子结束符
             for sep in ['。', '！', '？', '.\n', '!\n', '?\n', '\n\n', '. ', '! ', '? ']:
                 last_sep = text[start:end].rfind(sep)
-                if last_sep != -1 and last_sep > chunk_size * 0.3:
+                # 断点落在重叠部分里的话，下一块又从原处开始，永远切不完
+                if last_sep > max(chunk_size * 0.3, overlap):
                     end = start + last_sep + len(sep)
                     break
         

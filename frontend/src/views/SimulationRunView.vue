@@ -53,13 +53,11 @@
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <Step3Simulation
           :simulationId="currentSimulationId"
-          :maxRounds="maxRounds"
+          :settings="settings"
           :minutesPerRound="minutesPerRound"
           :projectData="projectData"
           :graphData="graphData"
           :systemLogs="systemLogs"
-          @go-back="handleGoBack"
-          @next-step="handleNextStep"
           @add-log="addLog"
           @update-status="updateStatus"
         />
@@ -74,8 +72,9 @@ import { useRoute, useRouter } from 'vue-router'
 import GraphPanel from '../components/GraphPanel.vue'
 import Step3Simulation from '../components/Step3Simulation.vue'
 import { getProject, getGraphData } from '../api/graph'
-import { getSimulation, getSimulationConfig, stopSimulation, closeSimulationEnv, getEnvStatus } from '../api/simulation'
+import { getSimulation, getSimulationConfig } from '../api/simulation'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
+import { readRunSettings } from '../utils/runStatus'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -92,14 +91,14 @@ const viewMode = ref('split')
 
 // Data State
 const currentSimulationId = ref(route.params.simulationId)
-// 直接在初始化时从 query 参数获取 maxRounds，确保子组件能立即获取到值
-const maxRounds = ref(route.query.maxRounds ? parseInt(route.query.maxRounds) : null)
+// 直接在初始化时从 query 参数获取开跑设置，确保子组件能立即获取到值
+const settings = readRunSettings(route.query)
 const minutesPerRound = ref(30) // 默认每轮30分钟
 const projectData = ref(null)
 const graphData = ref(null)
 const graphLoading = ref(false)
 const systemLogs = ref([])
-const currentStatus = ref('processing') // processing | completed | error
+const currentStatus = ref('processing') // processing | organizing | completed | ended | stopped | error
 
 // --- Computed Layout Styles ---
 const leftPanelStyle = computed(() => {
@@ -120,12 +119,17 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  if (currentStatus.value === 'error') return '需要处理'
-  if (currentStatus.value === 'completed') return '推演完成'
-  return '推演进行中'
+  return t({
+    organizing: 'step3.headerOrganizing',
+    completed: 'step3.headerCompleted',
+    ended: 'step3.headerEnded',
+    stopped: 'step3.headerStopped',
+    error: 'step3.headerError'
+  }[currentStatus.value] || 'step3.headerRunning')
 })
 
-const isSimulating = computed(() => currentStatus.value === 'processing')
+// 整理图谱时图谱还在变化，继续刷新
+const isSimulating = computed(() => ['processing', 'organizing'].includes(currentStatus.value))
 
 // --- Helpers ---
 const addLog = (msg) => {
@@ -147,61 +151,6 @@ const toggleMaximize = (target) => {
   } else {
     viewMode.value = target
   }
-}
-
-const handleGoBack = async () => {
-  if (!window.confirm('返回环境设置会结束当前推演及采访环境，已产生的记录会保留。确定返回？')) return
-  // 在返回 Step 2 之前，先关闭正在运行的模拟
-  addLog(t('log.preparingGoBack'))
-  
-  // 停止轮询
-  stopGraphRefresh()
-  
-  try {
-    // 先尝试优雅关闭模拟环境
-    const envStatusRes = await getEnvStatus({ simulation_id: currentSimulationId.value })
-    
-    if (envStatusRes.success && envStatusRes.data?.env_alive) {
-      addLog(t('log.closingSimEnv'))
-      try {
-        await closeSimulationEnv({ 
-          simulation_id: currentSimulationId.value,
-          timeout: 10
-        })
-        addLog(t('log.simEnvClosed'))
-      } catch (closeErr) {
-        addLog(t('log.closeSimEnvFailed'))
-        try {
-          await stopSimulation({ simulation_id: currentSimulationId.value })
-          addLog(t('log.simForceStopSuccess'))
-        } catch (stopErr) {
-          addLog(t('log.forceStopFailed', { error: stopErr.message }))
-        }
-      }
-    } else {
-      // 环境未运行，检查是否需要停止进程
-      if (isSimulating.value) {
-        addLog(t('log.stoppingSimProcess'))
-        try {
-          await stopSimulation({ simulation_id: currentSimulationId.value })
-          addLog(t('log.simStopped'))
-        } catch (err) {
-          addLog(t('log.stopSimFailed', { error: err.message }))
-        }
-      }
-    }
-  } catch (err) {
-    addLog(t('log.checkStatusFailed', { error: err.message }))
-  }
-  
-  // 返回到 Step 2 (环境搭建)
-  router.push({ name: 'Simulation', params: { simulationId: currentSimulationId.value } })
-}
-
-const handleNextStep = () => {
-  // Step3Simulation 组件会直接处理报告生成和路由跳转
-  // 这个方法仅作为备用
-  addLog(t('log.enterStep4'))
 }
 
 // --- Data Logic ---
@@ -303,9 +252,8 @@ watch(isSimulating, (newValue) => {
 onMounted(() => {
   addLog(t('log.simRunViewInit'))
   
-  // 记录 maxRounds 配置（值已在初始化时从 query 参数获取）
-  if (maxRounds.value) {
-    addLog(t('log.customRounds', { rounds: maxRounds.value }))
+  if (settings.maxRounds) {
+    addLog(t('log.customRounds', { rounds: settings.maxRounds }))
   }
   
   loadSimulationData()
@@ -425,8 +373,8 @@ onUnmounted(() => {
   background: #CCC;
 }
 
-.status-indicator.processing .dot { background: #FF5722; animation: pulse 1s infinite; }
-.status-indicator.completed .dot { background: #4CAF50; }
+.status-indicator.processing .dot, .status-indicator.organizing .dot { background: #FF5722; animation: pulse 1s infinite; }
+.status-indicator.completed .dot, .status-indicator.stopped .dot, .status-indicator.ended .dot { background: #4CAF50; }
 .status-indicator.error .dot { background: #F44336; }
 
 @keyframes pulse { 50% { opacity: 0.5; } }

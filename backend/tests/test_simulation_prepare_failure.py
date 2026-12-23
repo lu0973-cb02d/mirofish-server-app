@@ -11,6 +11,7 @@ from app.services.simulation_manager import (
     SimulationStatus,
 )
 from app.services.zep_entity_reader import FilteredEntities
+from app.utils.errors import Explained
 
 
 def _write_failed_state(root, simulation_id="sim_failed"):
@@ -85,7 +86,7 @@ def test_zero_entities_persists_failed_state_and_raises(tmp_path, monkeypatch):
     )
     manager._save_simulation_state(state)
 
-    with pytest.raises(ValueError, match="没有找到符合条件的实体"):
+    with pytest.raises(Explained, match="没有找到符合条件的实体"):
         manager.prepare_simulation(
             simulation_id=state.simulation_id,
             simulation_requirement="requirement",

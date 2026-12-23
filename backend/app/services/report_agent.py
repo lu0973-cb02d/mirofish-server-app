@@ -10,6 +10,7 @@ Report Agent服务
 """
 
 import os
+import shutil
 import json
 import time
 import re
@@ -19,6 +20,8 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
+from ..utils.atomic_io import read_json, write_json_atomic, write_text_atomic
+from ..utils.failures import explain_failure
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
@@ -451,6 +454,8 @@ class Report:
     created_at: str = ""
     completed_at: str = ""
     error: Optional[str] = None
+    # 这份报告写的是重新推演之前的内容
+    stale: bool = False
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -463,7 +468,8 @@ class Report:
             "markdown_content": self.markdown_content,
             "created_at": self.created_at,
             "completed_at": self.completed_at,
-            "error": self.error
+            "error": self.error,
+            "stale": self.stale
         }
 
 
@@ -979,13 +985,8 @@ class ReportAgent:
             if tool_name == "insight_forge":
                 query = parameters.get("query", "")
                 ctx = parameters.get("report_context", "") or report_context
-                result = self.zep_tools.insight_forge(
-                    graph_id=self.graph_id,
-                    query=query,
-                    simulation_requirement=self.simulation_requirement,
-                    report_context=ctx
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.insight_forge, query=query,
+                                    simulation_requirement=self.simulation_requirement, report_context=ctx)
             
             elif tool_name == "panorama_search":
                 # 广度搜索 - 获取全貌
@@ -993,12 +994,7 @@ class ReportAgent:
                 include_expired = parameters.get("include_expired", True)
                 if isinstance(include_expired, str):
                     include_expired = include_expired.lower() in ['true', '1', 'yes']
-                result = self.zep_tools.panorama_search(
-                    graph_id=self.graph_id,
-                    query=query,
-                    include_expired=include_expired
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.panorama_search, query=query, include_expired=include_expired)
             
             elif tool_name == "quick_search":
                 # 简单搜索 - 快速检索
@@ -1006,12 +1002,7 @@ class ReportAgent:
                 limit = parameters.get("limit", 10)
                 if isinstance(limit, str):
                     limit = int(limit)
-                result = self.zep_tools.quick_search(
-                    graph_id=self.graph_id,
-                    query=query,
-                    limit=limit
-                )
-                return result.to_text()
+                return self._search(self.zep_tools.quick_search, query=query, limit=limit)
             
             elif tool_name == "interview_agents":
                 # 深度采访 - 调用真实的OASIS采访API获取模拟Agent的回答（双平台）
@@ -1067,7 +1058,20 @@ class ReportAgent:
                 
         except Exception as e:
             logger.error(t('report.toolExecFailed', toolName=tool_name, error=str(e)))
-            return f"工具执行失败: {str(e)}"
+            return f"工具执行失败: {explain_failure(e)}"
+
+    # 写这一节时图谱有没有回答过，以及第一次查询失败的原因
+    _graph_answered = False
+    _graph_error: Optional[Exception] = None
+
+    def _search(self, search: Callable, **options) -> str:
+        try:
+            found = search(graph_id=self.graph_id, **options)
+        except Exception as error:
+            self._graph_error = self._graph_error or error
+            raise
+        self._graph_answered = True
+        return found.to_text()
     
     # 合法的工具名称集合，用于裸 JSON 兜底解析时校验
     VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
@@ -1087,9 +1091,12 @@ class ReportAgent:
         for match in re.finditer(xml_pattern, response, re.DOTALL):
             try:
                 call_data = json.loads(match.group(1))
-                tool_calls.append(call_data)
             except json.JSONDecodeError:
-                pass
+                continue
+            name = call_data.get("name") or call_data.get("tool")
+            if name:  # 后面直接按 name 和 parameters 取用
+                parameters = call_data.get("parameters") or call_data.get("params")
+                tool_calls.append({"name": name, "parameters": parameters if isinstance(parameters, dict) else {}})
 
         if tool_calls:
             return tool_calls
@@ -1129,6 +1136,8 @@ class ReportAgent:
                 data["name"] = data.pop("tool")
             if "params" in data and "parameters" not in data:
                 data["parameters"] = data.pop("params")
+            if not isinstance(data.get("parameters"), dict):
+                data["parameters"] = {}
             return True
         return False
     
@@ -1228,15 +1237,15 @@ class ReportAgent:
             
             # 解析大纲
             sections = []
-            for section_data in response.get("sections", []):
-                sections.append(ReportSection(
-                    title=section_data.get("title", ""),
-                    content=""
-                ))
+            for section_data in response.get("sections") or []:
+                if section_data.get("title"):
+                    sections.append(ReportSection(title=str(section_data["title"]), content=""))
+            if not sections:  # 没有章节的大纲会写出一份只有标题的“已完成”报告
+                raise ValueError("大纲里没有章节")
             
             outline = ReportOutline(
-                title=response.get("title", "模拟分析报告"),
-                summary=response.get("summary", ""),
+                title=response.get("title") or "模拟分析报告",
+                summary=response.get("summary") or "",
                 sections=sections
             )
             
@@ -1558,8 +1567,8 @@ class ReportAgent:
         # 检查强制收尾时 LLM 返回是否为 None
         if response is None:
             logger.error(t('report.sectionForceFailed', title=section.title))
-            final_answer = t('report.sectionGenFailedContent')
-        elif "Final Answer:" in response:
+            raise RuntimeError(t('report.sectionGenFailedContent', title=section.title))
+        if "Final Answer:" in response:
             final_answer = response.split("Final Answer:")[-1].strip()
         else:
             final_answer = response
@@ -1584,6 +1593,7 @@ class ReportAgent:
         生成完整报告（分章节实时输出）
         
         每个章节生成完成后立即保存到文件夹，不需要等待整个报告完成。
+        传入一份没写完的报告的 report_id 时，沿用它的大纲和写好的章节，只写剩下的。
         文件结构：
         reports/{report_id}/
             meta.json       - 报告元信息
@@ -1619,6 +1629,11 @@ class ReportAgent:
         
         # 已完成的章节标题列表（用于进度追踪）
         completed_section_titles = []
+        unfinished = ReportManager.get_report(report_id)
+        written = ReportManager.get_written_sections(report_id) if unfinished and unfinished.outline else []
+        if written:  # 一章都没写就重新规划：上次的大纲可能是规划失败时用的通用大纲
+            report.created_at = unfinished.created_at
+            report.outline = unfinished.outline
         
         try:
             # 初始化：创建报告文件夹并保存初始状态
@@ -1654,7 +1669,7 @@ class ReportAgent:
             if progress_callback:
                 progress_callback("planning", 0, t('progress.startPlanningOutline'))
             
-            outline = self.plan_outline(
+            outline = report.outline or self.plan_outline(
                 progress_callback=lambda stage, prog, msg: 
                     progress_callback(stage, prog // 5, msg) if progress_callback else None
             )
@@ -1698,25 +1713,32 @@ class ReportAgent:
                         t('progress.generatingSection', title=section.title, current=section_num, total=total_sections)
                     )
                 
-                # 生成主章节内容
-                section_content = self._generate_section_react(
-                    section=section,
-                    outline=outline,
-                    previous_sections=generated_sections,
-                    progress_callback=lambda stage, prog, msg:
-                        progress_callback(
-                            stage, 
-                            base_progress + int(prog * 0.7 / total_sections),
-                            msg
-                        ) if progress_callback else None,
-                    section_index=section_num
-                )
+                if i < len(written):
+                    section_content = written[i]
+                else:
+                    # 生成主章节内容
+                    self._graph_answered, self._graph_error = False, None
+                    section_content = self._generate_section_react(
+                        section=section,
+                        outline=outline,
+                        previous_sections=generated_sections,
+                        progress_callback=lambda stage, prog, msg:
+                            progress_callback(
+                                stage, 
+                                base_progress + int(prog * 0.7 / total_sections),
+                                msg
+                            ) if progress_callback else None,
+                        section_index=section_num
+                    )
+                    if self._graph_error and not self._graph_answered:
+                        raise self._graph_error  # 图谱一次都没查到，这一节只能是编的。修好后重试会接着写
                 
                 section.content = section_content
                 generated_sections.append(f"## {section.title}\n\n{section_content}")
 
                 # 保存章节
-                ReportManager.save_section(report_id, section_num, section)
+                if i >= len(written):
+                    ReportManager.save_section(report_id, section_num, section)
                 completed_section_titles.append(section.title)
 
                 # 记录章节完成日志
@@ -1786,7 +1808,7 @@ class ReportAgent:
         except Exception as e:
             logger.error(t('report.reportGenFailed', error=str(e)))
             report.status = ReportStatus.FAILED
-            report.error = str(e)
+            report.error = explain_failure(e)
             
             # 记录错误日志
             if self.report_logger:
@@ -1796,7 +1818,7 @@ class ReportAgent:
             try:
                 ReportManager.save_report(report)
                 ReportManager.update_progress(
-                    report_id, "failed", -1, t('progress.reportFailed', error=str(e)),
+                    report_id, "failed", -1, t('progress.reportFailed', error=report.error),
                     completed_sections=completed_section_titles
                 )
             except Exception:
@@ -2135,8 +2157,7 @@ class ReportManager:
         """
         cls._ensure_report_folder(report_id)
         
-        with open(cls._get_outline_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(outline.to_dict(), f, ensure_ascii=False, indent=2)
+        write_json_atomic(cls._get_outline_path(report_id), outline.to_dict())
         
         logger.info(t('report.outlineSaved', reportId=report_id))
     
@@ -2168,11 +2189,10 @@ class ReportManager:
         if cleaned_content:
             md_content += f"{cleaned_content}\n\n"
 
-        # 保存文件
+        # 保存文件。整写整换：写到一半断电的章节不能被当成写好了
         file_suffix = f"section_{section_index:02d}.md"
         file_path = os.path.join(cls._get_report_folder(report_id), file_suffix)
-        with open(file_path, 'w', encoding='utf-8') as f:
-            f.write(md_content)
+        write_text_atomic(file_path, md_content)
 
         logger.info(t('report.sectionFileSaved', reportId=report_id, fileSuffix=file_suffix))
         return file_path
@@ -2271,8 +2291,7 @@ class ReportManager:
             "updated_at": datetime.now().isoformat()
         }
         
-        with open(cls._get_progress_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(progress_data, f, ensure_ascii=False, indent=2)
+        write_json_atomic(cls._get_progress_path(report_id), progress_data)
     
     @classmethod
     def get_progress(cls, report_id: str) -> Optional[Dict[str, Any]]:
@@ -2282,8 +2301,10 @@ class ReportManager:
         if not os.path.exists(path):
             return None
         
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        try:
+            return read_json(path)
+        except ValueError:  # 旧版本写到一半被打断留下的
+            return None
     
     @classmethod
     def get_generated_sections(cls, report_id: str) -> List[Dict[str, Any]]:
@@ -2315,6 +2336,16 @@ class ReportManager:
                 })
 
         return sections
+
+    @classmethod
+    def get_written_sections(cls, report_id: str) -> List[str]:
+        """从第一章起连续写好的各章正文（不含章节标题），用来接着写。"""
+        contents = {section["section_index"]: section["content"]
+                    for section in cls.get_generated_sections(report_id)}
+        written = []
+        while len(written) + 1 in contents:
+            written.append(contents[len(written) + 1].partition("\n")[2].strip())
+        return written
     
     @classmethod
     def assemble_full_report(cls, report_id: str, outline: ReportOutline) -> str:
@@ -2478,8 +2509,7 @@ class ReportManager:
         cls._ensure_report_folder(report.report_id)
         
         # 保存元信息JSON
-        with open(cls._get_report_path(report.report_id), 'w', encoding='utf-8') as f:
-            json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
+        write_json_atomic(cls._get_report_path(report.report_id), report.to_dict())
         
         # 保存大纲
         if report.outline:
@@ -2505,8 +2535,12 @@ class ReportManager:
             else:
                 return None
         
-        with open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        try:
+            data = read_json(path)
+        except ValueError as error:
+            # 旧版本写到一半被打断留下的。当作没有这份报告，否则列报告和引擎启动都会跟着失败
+            logger.warning(f"报告信息读不出来: {report_id}, error={error}")
+            return None
         
         # 重建Report对象
         outline = None
@@ -2542,80 +2576,66 @@ class ReportManager:
             markdown_content=markdown_content,
             created_at=data.get('created_at', ''),
             completed_at=data.get('completed_at', ''),
-            error=data.get('error')
+            error=data.get('error'),
+            stale=bool(data.get('stale'))
         )
     
     @classmethod
     def get_report_by_simulation(cls, simulation_id: str) -> Optional[Report]:
-        """根据模拟ID获取报告"""
-        cls._ensure_reports_dir()
-        
-        for item in os.listdir(cls.REPORTS_DIR):
-            item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
-            if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report and report.simulation_id == simulation_id:
-                    return report
-            # 兼容旧格式：JSON文件
-            elif item.endswith('.json'):
-                report_id = item[:-5]
-                report = cls.get_report(report_id)
-                if report and report.simulation_id == simulation_id:
-                    return report
-        
-        return None
+        """这场推演现在该看的那份报告：写完的优先，再看哪份新。重新推演之前的不算。"""
+        reports = [report for report in cls.list_reports(simulation_id, limit=None) if not report.stale]
+        return next((report for report in reports if report.status == ReportStatus.COMPLETED),
+                    reports[0] if reports else None)
     
     @classmethod
-    def list_reports(cls, simulation_id: Optional[str] = None, limit: int = 50) -> List[Report]:
-        """列出报告"""
+    def list_reports(cls, simulation_id: Optional[str] = None, limit: Optional[int] = 50) -> List[Report]:
+        """列出报告，新的在前"""
         cls._ensure_reports_dir()
         
-        reports = []
-        for item in os.listdir(cls.REPORTS_DIR):
-            item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
-            if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-            # 兼容旧格式：JSON文件
-            elif item.endswith('.json'):
-                report_id = item[:-5]
-                report = cls.get_report(report_id)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-        
-        # 按创建时间倒序
+        # 新格式是文件夹，旧格式是单个 JSON 文件；旧报告改过一次后两种都有
+        ids = {item if os.path.isdir(os.path.join(cls.REPORTS_DIR, item)) else item[:-5]
+               for item in os.listdir(cls.REPORTS_DIR)
+               if item.endswith('.json') or os.path.isdir(os.path.join(cls.REPORTS_DIR, item))}
+        reports = [report for report in map(cls.get_report, ids)
+                   if report and simulation_id in (None, report.simulation_id)]
         reports.sort(key=lambda r: r.created_at, reverse=True)
-        
         return reports[:limit]
+
+    @classmethod
+    def mark_stale(cls, simulation_id: str) -> int:
+        """重新推演之后，之前写的报告都算过期。返回这次标了几份。"""
+        reports = [report for report in cls.list_reports(simulation_id, limit=None) if not report.stale]
+        for report in reports:
+            report.stale = True
+            cls.save_report(report)
+        return len(reports)
+
+    @classmethod
+    def fail_interrupted(cls) -> List[str]:
+        """引擎启动时调用：上次没写完的报告不会自己继续，改成失败才能重新生成。"""
+        interrupted = [report for report in cls.list_reports(limit=None)
+                       if report.status not in (ReportStatus.COMPLETED, ReportStatus.FAILED)]
+        for report in interrupted:
+            report.status = ReportStatus.FAILED
+            report.error = "服务重启时报告还没写完。重新生成会从写好的章节接着写。"
+            cls.save_report(report)
+            progress = cls.get_progress(report.report_id) or {}
+            cls.update_progress(report.report_id, "failed", -1, report.error,
+                                completed_sections=progress.get("completed_sections"))
+        return [report.report_id for report in interrupted]
     
     @classmethod
     def delete_report(cls, report_id: str) -> bool:
-        """删除报告（整个文件夹）"""
-        import shutil
-        
-        folder_path = cls._get_report_folder(report_id)
-        
-        # 新格式：删除整个文件夹
-        if os.path.exists(folder_path) and os.path.isdir(folder_path):
-            shutil.rmtree(folder_path)
+        """删除报告，新旧两种格式的文件都删"""
+        folder = cls._get_report_folder(report_id)
+        deleted = os.path.isdir(folder)
+        if deleted:
+            shutil.rmtree(folder)
+        for suffix in (".json", ".md"):
+            old_path = os.path.join(cls.REPORTS_DIR, f"{report_id}{suffix}")
+            if os.path.exists(old_path):
+                os.remove(old_path)
+                deleted = True
+        if deleted:
             logger.info(t('report.reportFolderDeleted', reportId=report_id))
-            return True
-        
-        # 兼容旧格式：删除单独的文件
-        deleted = False
-        old_json_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
-        old_md_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.md")
-        
-        if os.path.exists(old_json_path):
-            os.remove(old_json_path)
-            deleted = True
-        if os.path.exists(old_md_path):
-            os.remove(old_md_path)
-            deleted = True
-        
         return deleted

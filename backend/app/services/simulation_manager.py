@@ -5,21 +5,27 @@ OASIS模拟管理器
 """
 
 import os
-import json
 import shutil
-from typing import Dict, Any, List, Optional
+import uuid
+from typing import Callable, Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
 from ..config import Config
+from ..utils.atomic_io import read_json, read_text, write_json_atomic
+from ..utils.errors import Explained
+from ..utils.failures import explain_failure
 from ..utils.logger import get_logger
-from .zep_entity_reader import ZepEntityReader, FilteredEntities
-from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
-from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
-from ..utils.locale import t
+from .zep_entity_reader import ZepEntityReader
+from .oasis_profile_generator import FinishedProfiles, OasisProfileGenerator, OasisAgentProfile
+from .simulation_config_generator import SimulationConfigGenerator
+from ..utils.locale import get_locale, t
 
 logger = get_logger('mirofish.simulation')
+
+# The characters of each platform, in the form OASIS reads.
+PROFILE_FILES = {"twitter": "twitter_profiles.csv", "reddit": "reddit_profiles.json"}
 
 
 class SimulationStatus(str, Enum):
@@ -131,9 +137,8 @@ class SimulationManager:
     
     核心功能：
     1. 从Zep图谱读取实体并过滤
-    2. 生成OASIS Agent Profile
-    3. 使用LLM智能生成模拟配置参数
-    4. 准备预设脚本所需的所有文件
+    2. 用模型给每个实体写人设
+    3. 用模型生成时间和事件配置
     """
     
     # 模拟数据存储目录
@@ -159,8 +164,7 @@ class SimulationManager:
         
         state.updated_at = datetime.now().isoformat()
         
-        with open(state_file, 'w', encoding='utf-8') as f:
-            json.dump(state.to_dict(), f, ensure_ascii=False, indent=2)
+        write_json_atomic(state_file, state.to_dict())
         
         self._simulations[state.simulation_id] = state
     
@@ -169,14 +173,13 @@ class SimulationManager:
         if simulation_id in self._simulations:
             return self._simulations[simulation_id]
         
-        sim_dir = self._get_simulation_dir(simulation_id)
-        state_file = os.path.join(sim_dir, "state.json")
+        # 不用 _get_simulation_dir：查一场不存在（或刚删掉）的推演不该留下空目录
+        state_file = os.path.join(self.SIMULATION_DATA_DIR, simulation_id, "state.json")
         
         if not os.path.exists(state_file):
             return None
         
-        with open(state_file, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = read_json(state_file)
         
         state = SimulationState(
             simulation_id=simulation_id,
@@ -221,7 +224,6 @@ class SimulationManager:
         Returns:
             SimulationState
         """
-        import uuid
         simulation_id = f"sim_{uuid.uuid4().hex[:12]}"
         
         state = SimulationState(
@@ -238,6 +240,11 @@ class SimulationManager:
         
         return state
     
+    def delete_simulation(self, simulation_id: str) -> None:
+        """删除一场推演的全部文件，包括存档"""
+        shutil.rmtree(os.path.join(self.SIMULATION_DATA_DIR, simulation_id))
+        self._simulations.pop(simulation_id, None)
+
     def prepare_simulation(
         self,
         simulation_id: str,
@@ -245,234 +252,88 @@ class SimulationManager:
         document_text: str,
         defined_entity_types: Optional[List[str]] = None,
         use_llm_for_profiles: bool = True,
-        progress_callback: Optional[callable] = None,
-        parallel_profile_count: int = 3
+        progress_callback: Optional[Callable[..., None]] = None,
+        parallel_profile_count: int = 5,
+        ontology: Optional[Dict[str, Any]] = None,
     ) -> SimulationState:
-        """
-        准备模拟环境（全程自动化）
-        
-        步骤：
-        1. 从Zep图谱读取并过滤实体
-        2. 为每个实体生成OASIS Agent Profile（可选LLM增强，支持并行）
-        3. 使用LLM智能生成模拟配置参数（时间、活跃度、发言频率等）
-        4. 保存配置文件和Profile文件
-        5. 复制预设脚本到模拟目录
-        
-        Args:
-            simulation_id: 模拟ID
-            simulation_requirement: 模拟需求描述（用于LLM生成配置）
-            document_text: 原始文档内容（用于LLM理解背景）
-            defined_entity_types: 预定义的实体类型（可选）
-            use_llm_for_profiles: 是否使用LLM生成详细人设
-            progress_callback: 进度回调函数 (stage, progress, message)
-            parallel_profile_count: 并行生成人设的数量，默认3
-            
-        Returns:
-            SimulationState
+        """Write the characters and the configuration of a run, from the entities of the graph.
+
+        What a failed attempt already paid for is kept, and the next one goes on from there. Only
+        after a complete preparation does another one start over.
+
+        ``progress_callback(stage, percent, message, current, total)``; the stages are ``reading``,
+        ``generating_profiles`` and ``generating_config``.
         """
         state = self._load_simulation_state(simulation_id)
         if not state:
             raise ValueError(f"模拟不存在: {simulation_id}")
-        
+
+        report = progress_callback or (lambda *_: None)
+        directory = self._get_simulation_dir(simulation_id)
+        finished = FinishedProfiles(os.path.join(directory, "profiles_done.jsonl"), get_locale())
+        if state.config_generated:
+            finished.clear()
+        state.status, state.error = SimulationStatus.PREPARING, None
+        state.profiles_generated = state.config_generated = False
+        state.config_reasoning = ""
+        self._save_simulation_state(state)
+
         try:
-            state.status = SimulationStatus.PREPARING
-            state.error = None
-            state.profiles_generated = False
-            state.config_generated = False
-            state.config_reasoning = ""
+            report("reading", 0, t('progress.connectingZepGraph'))
+            filtered = ZepEntityReader().filter_defined_entities(
+                graph_id=state.graph_id, defined_entity_types=defined_entity_types, enrich_with_edges=True)
+            if not filtered.entities:
+                raise Explained("没有找到符合条件的实体，请检查图谱是否正确构建")
+            state.entities_count, state.entity_types = len(filtered.entities), sorted(filtered.entity_types)
             self._save_simulation_state(state)
-            
-            sim_dir = self._get_simulation_dir(simulation_id)
-            
-            # ========== 阶段1: 读取并过滤实体 ==========
-            if progress_callback:
-                progress_callback("reading", 0, t('progress.connectingZepGraph'))
-            
-            reader = ZepEntityReader()
-            
-            if progress_callback:
-                progress_callback("reading", 30, t('progress.readingNodeData'))
-            
-            filtered = reader.filter_defined_entities(
-                graph_id=state.graph_id,
-                defined_entity_types=defined_entity_types,
-                enrich_with_edges=True
-            )
-            
-            state.entities_count = filtered.filtered_count
-            state.entity_types = list(filtered.entity_types)
-            
-            if progress_callback:
-                progress_callback(
-                    "reading", 100,
-                    t('progress.readingComplete', count=filtered.filtered_count),
-                    current=filtered.filtered_count,
-                    total=filtered.filtered_count
-                )
-            
-            if filtered.filtered_count == 0:
-                state.status = SimulationStatus.FAILED
-                state.error = "没有找到符合条件的实体，请检查图谱是否正确构建"
-                self._save_simulation_state(state)
-                raise ValueError(state.error)
-            
-            # ========== 阶段2: 生成Agent Profile ==========
-            total_entities = len(filtered.entities)
-            
-            if progress_callback:
-                progress_callback(
-                    "generating_profiles", 0,
-                    t('progress.startGenerating'),
-                    current=0,
-                    total=total_entities
-                )
-            
-            # 传入graph_id以启用Zep检索功能，获取更丰富的上下文
-            generator = OasisProfileGenerator(graph_id=state.graph_id)
-            
-            def profile_progress(current, total, msg):
-                if progress_callback:
-                    progress_callback(
-                        "generating_profiles", 
-                        int(current / total * 100), 
-                        msg,
-                        current=current,
-                        total=total,
-                        item_name=msg
-                    )
-            
-            # 设置实时保存的文件路径（优先使用 Reddit JSON 格式）
-            realtime_output_path = None
-            realtime_platform = "reddit"
-            if state.enable_reddit:
-                realtime_output_path = os.path.join(sim_dir, "reddit_profiles.json")
-                realtime_platform = "reddit"
-            elif state.enable_twitter:
-                realtime_output_path = os.path.join(sim_dir, "twitter_profiles.csv")
-                realtime_platform = "twitter"
-            
+            report("reading", 100, t('progress.readingComplete', count=state.entities_count))
+
+            generator = OasisProfileGenerator(state.graph_id, simulation_requirement, ontology)
+            platforms = [name for name in PROFILE_FILES if getattr(state, f"enable_{name}")]
+
+            def save(profiles: List[OasisAgentProfile], *names: str) -> None:
+                for name in names:
+                    generator.save_profiles(profiles, os.path.join(directory, PROFILE_FILES[name]), name)
+
+            report("generating_profiles", 0, t('progress.startGenerating'), 0, state.entities_count)
             profiles = generator.generate_profiles_from_entities(
-                entities=filtered.entities,
+                filtered.entities,
                 use_llm=use_llm_for_profiles,
-                progress_callback=profile_progress,
-                graph_id=state.graph_id,  # 传入graph_id用于Zep检索
-                parallel_count=parallel_profile_count,  # 并行生成数量
-                realtime_output_path=realtime_output_path,  # 实时保存路径
-                output_platform=realtime_platform  # 输出格式
+                parallel_count=parallel_profile_count,
+                finished=finished,
+                on_change=lambda ready: save(ready, platforms[-1]),  # the page shows them as they come in
+                progress_callback=lambda done, total, message: report(
+                    "generating_profiles", done * 100 // total, message, done, total),
             )
-            
-            state.profiles_count = len(profiles)
-            state.profiles_generated = len(profiles) > 0
+            save(profiles, *platforms)
+            state.profiles_count, state.profiles_generated = len(profiles), True
             self._save_simulation_state(state)
-            
-            # 保存Profile文件（注意：Twitter使用CSV格式，Reddit使用JSON格式）
-            # Reddit 已经在生成过程中实时保存了，这里再保存一次确保完整性
-            if progress_callback:
-                progress_callback(
-                    "generating_profiles", 95,
-                    t('progress.savingProfiles'),
-                    current=total_entities,
-                    total=total_entities
-                )
-            
-            if state.enable_reddit:
-                generator.save_profiles(
-                    profiles=profiles,
-                    file_path=os.path.join(sim_dir, "reddit_profiles.json"),
-                    platform="reddit"
-                )
-            
-            if state.enable_twitter:
-                # Twitter使用CSV格式！这是OASIS的要求
-                generator.save_profiles(
-                    profiles=profiles,
-                    file_path=os.path.join(sim_dir, "twitter_profiles.csv"),
-                    platform="twitter"
-                )
-            
-            if progress_callback:
-                progress_callback(
-                    "generating_profiles", 100,
-                    t('progress.profilesComplete', count=len(profiles)),
-                    current=len(profiles),
-                    total=len(profiles)
-                )
-            
-            # ========== 阶段3: LLM智能生成模拟配置 ==========
-            if progress_callback:
-                progress_callback(
-                    "generating_config", 0,
-                    t('progress.analyzingRequirements'),
-                    current=0,
-                    total=3
-                )
-            
-            config_generator = SimulationConfigGenerator()
-            
-            if progress_callback:
-                progress_callback(
-                    "generating_config", 30,
-                    t('progress.callingLLMConfig'),
-                    current=1,
-                    total=3
-                )
-            
-            sim_params = config_generator.generate_config(
+
+            config = SimulationConfigGenerator().generate(
                 simulation_id=simulation_id,
                 project_id=state.project_id,
                 graph_id=state.graph_id,
-                simulation_requirement=simulation_requirement,
+                requirement=simulation_requirement,
                 document_text=document_text,
                 entities=filtered.entities,
-                enable_twitter=state.enable_twitter,
-                enable_reddit=state.enable_reddit
+                profiles=profiles,
+                progress_callback=lambda percent, message: report("generating_config", percent, message),
             )
-            
-            if progress_callback:
-                progress_callback(
-                    "generating_config", 70,
-                    t('progress.savingConfigFiles'),
-                    current=2,
-                    total=3
-                )
-            
-            # 保存配置文件
-            config_path = os.path.join(sim_dir, "simulation_config.json")
-            with open(config_path, 'w', encoding='utf-8') as f:
-                f.write(sim_params.to_json())
-            
-            state.config_generated = True
-            state.config_reasoning = sim_params.generation_reasoning
-            
-            if progress_callback:
-                progress_callback(
-                    "generating_config", 100,
-                    t('progress.configComplete'),
-                    current=3,
-                    total=3
-                )
-            
-            # 注意：运行脚本保留在 backend/scripts/ 目录，不再复制到模拟目录
-            # 启动模拟时，simulation_runner 会从 scripts/ 目录运行脚本
-            
-            # 更新状态
+            if generator.improvised:
+                config["generation_reasoning"] = (
+                    f"有 {len(generator.improvised)} 个角色的人设模型没能写出来，先用资料里的简介代替："
+                    f"{'、'.join(generator.improvised[:10])} | {config['generation_reasoning']}")
+            write_json_atomic(os.path.join(directory, "simulation_config.json"), config)
+            state.config_reasoning, state.config_generated = config["generation_reasoning"], True
             state.status = SimulationStatus.READY
             self._save_simulation_state(state)
-            
-            logger.info(f"模拟准备完成: {simulation_id}, "
-                       f"entities={state.entities_count}, profiles={state.profiles_count}")
-            
+            logger.info(f"模拟准备完成: {simulation_id}, {state.profiles_count} 个角色")
             return state
-            
-        except Exception as e:
-            logger.error(f"模拟准备失败: {simulation_id}, error={str(e)}")
-            import traceback
-            logger.error(traceback.format_exc())
-            state.status = SimulationStatus.FAILED
-            state.error = str(e)
+        except Exception as error:
+            state.status, state.error = SimulationStatus.FAILED, explain_failure(error)
             self._save_simulation_state(state)
             raise
-    
+
     def get_simulation(self, simulation_id: str) -> Optional[SimulationState]:
         """获取模拟状态"""
         return self._load_simulation_state(simulation_id)
@@ -488,7 +349,12 @@ class SimulationManager:
                 if sim_id.startswith('.') or not os.path.isdir(sim_path):
                     continue
                 
-                state = self._load_simulation_state(sim_id)
+                try:
+                    state = self._load_simulation_state(sim_id)
+                except (OSError, ValueError) as error:
+                    # 旧版本写到一半的状态文件不能让引擎启动不了
+                    logger.warning(f"跳过读不出的推演: {sim_id}, {type(error).__name__}")
+                    continue
                 if state:
                     if project_id is None or state.project_id == project_id:
                         simulations.append(state)
@@ -518,12 +384,11 @@ class SimulationManager:
 
         if platform == "twitter":
             import csv
+            import io
 
-            with open(profile_path, 'r', encoding='utf-8', newline='') as f:
-                return list(csv.DictReader(f))
+            return list(csv.DictReader(io.StringIO(read_text(profile_path))))
 
-        with open(profile_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return read_json(profile_path)
     
     def get_simulation_config(self, simulation_id: str) -> Optional[Dict[str, Any]]:
         """获取模拟配置"""
@@ -533,8 +398,7 @@ class SimulationManager:
         if not os.path.exists(config_path):
             return None
         
-        with open(config_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return read_json(config_path)
     
     def get_run_instructions(self, simulation_id: str) -> Dict[str, str]:
         """获取运行说明"""
@@ -547,15 +411,8 @@ class SimulationManager:
             "scripts_dir": scripts_dir,
             "config_file": config_path,
             "commands": {
-                "twitter": f"python {scripts_dir}/run_twitter_simulation.py --config {config_path}",
-                "reddit": f"python {scripts_dir}/run_reddit_simulation.py --config {config_path}",
-                "parallel": f"python {scripts_dir}/run_parallel_simulation.py --config {config_path}",
+                platform: f"python {scripts_dir}/run_parallel_simulation.py --config {config_path}{option}"
+                for platform, option in (("twitter", " --twitter-only"), ("reddit", " --reddit-only"), ("parallel", ""))
             },
-            "instructions": (
-                f"1. 激活conda环境: conda activate MiroFish\n"
-                f"2. 运行模拟 (脚本位于 {scripts_dir}):\n"
-                f"   - 单独运行Twitter: python {scripts_dir}/run_twitter_simulation.py --config {config_path}\n"
-                f"   - 单独运行Reddit: python {scripts_dir}/run_reddit_simulation.py --config {config_path}\n"
-                f"   - 并行运行双平台: python {scripts_dir}/run_parallel_simulation.py --config {config_path}"
-            )
+            "instructions": "在后端的 Python 环境里运行上面的命令。加 --max-rounds N 限制轮数，加 --no-wait 跑完就退出。"
         }

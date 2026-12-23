@@ -133,8 +133,10 @@ class RemoteAuth:
         wanted = _hash_token(header[7:].strip())
         with self.lock:
             data = self._load()
-            data["tokens"] = [t for t in data["tokens"] if t.get("hash") != wanted]
-            self._save(data)
+            kept = [t for t in data["tokens"] if t.get("hash") != wanted]
+            # Nothing to remove may also mean that the file could not be read: writing would lose the password.
+            if len(kept) < len(data["tokens"]):
+                self._save({**data, "tokens": kept})
 
 
 def main(argv=None) -> int:

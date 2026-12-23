@@ -16,18 +16,55 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
-from .config_store import ConfigStore, _key_hint, _text
+from .config_store import ConfigStore, _key_hint, _text, require_new_key_for_new_endpoint
 from . import connectivity
-from .engine import ConfigApplyUncertain, EngineError, EngineManager
+from .engine import CONFIG_NOT_SYNCED, ConfigApplyUncertain, EngineError, EngineManager
 
-VERSION = "1.1.0"
+VERSION = "2.1.0"
+API_LEVEL = 2
+# Oldest mobile app API level this server still serves.
+MIN_APP_API = 1
+
+# Paths (after /api/) that must not wait for, or be delayed by, the submission gate:
+# slow calls that register no background task. Segments are spelled out strictly
+# because httpx would rewrite "..", "#" or "?" into a different engine route.
+_SEGMENT = r"[A-Za-z0-9_-]+"
+_MODEL_POSTS = re.compile(r"graph/ontology/generate|report/chat|simulation/interview(?:/batch|/all|/history)?")
+_CHAT_THREAD = re.compile(rf"report/{_SEGMENT}/chats/{_SEGMENT}")
+_PLAIN_POSTS = re.compile(
+    rf"report/generate/status|report/tools(?:/{_SEGMENT})+|report/{_SEGMENT}/chats(?:/{_SEGMENT})+"
+    r"|simulation/(?:prepare/status|env-status|close-env|stop)")
+
+
+def needs_submission_gate(method, path):
+    """Whether a proxied request must be serialized with configuration changes.
+
+    Unknown writes are gated: a new endpoint may register a background task.
+    """
+    method = method.upper()
+    if method in {"GET", "HEAD", "OPTIONS"} or (method == "DELETE" and _CHAT_THREAD.fullmatch(path)):
+        return False
+    return not (method == "POST" and (_MODEL_POSTS.fullmatch(path) or _PLAIN_POSTS.fullmatch(path)))
+
+
+def needs_synced_config(method, path):
+    """Ungated calls that still spend a model request on the selected configuration."""
+    return method.upper() == "POST" and bool(_MODEL_POSTS.fullmatch(path))
 
 
 def read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
+    for wait in (0.05, 0.1, 0.2, 0):
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        except PermissionError:  # Windows, for the instant in which the engine replaces the file
+            time.sleep(wait if os.name == "nt" else 0)
+        except (OSError, ValueError):
+            break
+    return {}
+
+
+def _latest(reports):
+    return max(reports, key=lambda r: r.get("created_at") or "", default=None)
 
 
 def record_inventory(root):
@@ -50,16 +87,23 @@ def record_inventory(root):
         data = read_json(path)
         run = read_json(path.parent / "run_state.json")
         if data:
+            # Being prepared again counts for more than how the last run went.
+            status = data.get("status")
+            if status != "preparing":
+                status = run.get("runner_status", status)
             simulations.append({"simulation_id": data.get("simulation_id", path.parent.name),
-                "project_id": data.get("project_id"), "status": run.get("runner_status", data.get("status")),
+                "project_id": data.get("project_id"), "status": status,
                 "run_status": run.get("runner_status"),
                 "created_at": data.get("created_at"), "current_round": run.get("current_round", 0),
-                "total_rounds": run.get("total_rounds", 0), "completed_at": run.get("completed_at")})
+                "total_rounds": run.get("total_rounds", 0), "completed_at": run.get("completed_at"),
+                "error": run.get("error"), "notice": run.get("notice"), "platform": run.get("platform")})
     for path in (uploads / "reports").glob("*/meta.json"):
         data = read_json(path)
         if data:
-            reports.append({k: data.get(k) for k in
-                ("report_id", "simulation_id", "status", "created_at", "title")})
+            report = {k: data.get(k) for k in
+                ("report_id", "simulation_id", "status", "created_at", "title")}
+            report["stale"] = bool(data.get("stale"))
+            reports.append(report)
     for project in projects:
         matching = [s for s in simulations if s["project_id"] == project["project_id"]]
         if matching:
@@ -68,10 +112,14 @@ def record_inventory(root):
             project["simulation_status"] = sim["status"]
             project["simulation_run_status"] = sim.get("run_status")
             matches = [r for r in reports if r["simulation_id"] == sim["simulation_id"]]
-            if matches:
-                latest_report = max(matches, key=lambda r: r.get("created_at") or "")
-                project["report_id"] = latest_report["report_id"]
-                project["report_status"] = latest_report.get("status")
+            fresh = [r for r in matches if not r["stale"]]
+            chosen = _latest([r for r in fresh if r.get("status") == "completed"] or fresh)
+            if chosen:
+                project["report_id"] = chosen["report_id"]
+                project["report_status"] = chosen.get("status")
+            previous = _latest([r for r in matches if r["stale"] and r.get("status") == "completed"])
+            if previous:
+                project["previous_report_id"] = previous["report_id"]
     projects.sort(key=lambda p: p.get("created_at") or "", reverse=True)
     return {"projects": projects, "simulations": simulations, "reports": reports}
 
@@ -212,7 +260,8 @@ def create_app(root=None, store=None, engine=None, port=3888):
 
     @app.get("/studio-health")
     def health():
-        return jsonify(service="MiroFish Studio", version=VERSION)
+        return jsonify(service="MiroFish Studio", version=VERSION, api_level=API_LEVEL,
+                       min_app_api=MIN_APP_API)
 
     @app.get("/studio-api/config")
     def config():
@@ -235,7 +284,7 @@ def create_app(root=None, store=None, engine=None, port=3888):
             pool_health = get_health(data_root)
         except (ImportError, OSError, ValueError):
             pass
-        return ok({"version": VERSION, "engine": state, "operations": snapshot(data_root),
+        return ok({"version": VERSION, "api_level": API_LEVEL, "min_app_api": MIN_APP_API, "engine": state, "operations": snapshot(data_root),
             "counts": {k: len(v) for k, v in records.items()},
             "active_model": {k: current.get(k, "") for k in ("name", "model", "base_url", "provider")},
             "vertex_pool": vertex_pool,
@@ -339,6 +388,9 @@ def create_app(root=None, store=None, engine=None, port=3888):
     def model_draft():
         data = payload()
         profile = store.runtime_model(data["id"]) if data.get("id") else {}
+        new_key = data.get("key")
+        if "base_url" in data and profile.get("key") and not (isinstance(new_key, str) and new_key.strip()):
+            require_new_key_for_new_endpoint(profile.get("base_url"), data["base_url"])
         for field in ("base_url", "model", "name"):
             if field in data:
                 profile[field] = data[field]
@@ -455,9 +507,35 @@ def create_app(root=None, store=None, engine=None, port=3888):
     @app.get("/studio-api/backups")
     def backups():
         import record_backup
-        return ok([{"name": p.name, "size": p.stat().st_size,
+        return ok([{"name": p.name, "size": p.stat().st_size, "kind": backup_kind(p.name),
                     "created_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat()}
                    for p in record_backup.list_backups(root=data_root)])
+
+    def backup_kind(name):
+        if name.startswith("records-pre-restore-"):
+            return "pre-restore"
+        return "auto" if name.startswith("records-auto-") else "manual"
+
+    def checked_backup_name(name):
+        if not isinstance(name, str) or not re.fullmatch(r"records-[\w-]+\.zip", name):
+            raise ValueError("请选择工作台中的有效备份。")
+        return name
+
+    def backup_path(name):
+        path = (data_root / "record_backups" / name).resolve()
+        if path.parent != (data_root / "record_backups").resolve() or not path.is_file():
+            raise ValueError("备份不存在。")
+        return path
+
+    # ``path`` so that traversal attempts reach the name check instead of a bare 404.
+    @app.delete("/studio-api/backups/<path:name>")
+    def backup_delete(name):
+        import record_backup
+        checked_backup_name(name)
+        # The guard also keeps the automatic pruning thread from racing this unlink.
+        with backup_lock, record_backup.backup_guard(root=data_root):
+            backup_path(name).unlink()
+        return ok({"deleted": name})
 
     @app.post("/studio-api/backups/create")
     def backup_create():
@@ -471,17 +549,12 @@ def create_app(root=None, store=None, engine=None, port=3888):
     @app.post("/studio-api/backups/restore")
     def backup_restore():
         import record_backup
-        data = payload()
-        name = data.get("name", "")
-        if not isinstance(name, str) or not re.fullmatch(r"records-[\w-]+\.zip", name):
-            raise ValueError("请选择工作台中的有效备份。")
+        name = checked_backup_name(payload().get("name", ""))
         with engine.lock, backup_lock:
             state = engine.status()
             if state.get("state") != "stopped" or state.get("healthy") or state.get("owned"):
                 raise EngineError("请先停止引擎，再恢复记录。")
-            path = (data_root / "record_backups" / name).resolve()
-            if path.parent != (data_root / "record_backups").resolve() or not path.is_file():
-                raise ValueError("备份不存在。")
+            path = backup_path(name)
             record_backup.verify_backup(path)
             before = record_backup.create_backup("pre-restore", root=data_root)
             manifest, _ = record_backup.restore_backup(path, root=data_root)
@@ -513,19 +586,27 @@ def create_app(root=None, store=None, engine=None, port=3888):
 
     @app.route("/api/<path:path>", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     def proxy(path):
-        if not engine.status().get("healthy"):
+        state = engine.status()
+        if not state.get("healthy"):
             return jsonify(success=False, error="推演引擎尚未就绪，请返回工作台启动。"), 503
-        # Configuration changes and request submission share one gate. It is
-        # held until the engine has accepted a background task into TaskManager.
-        with engine.lock:
-            engine.ensure_config_current()
-            try:
-                upstream = engine.request(request.method, "/api/" + path,
-                    params=list(request.args.items(multi=True)), content=request.get_data(),
-                    headers={k: v for k, v in request.headers if k.lower() in
-                             {"content-type", "accept", "accept-language"}}, timeout=300)
-            except httpx.HTTPError:
-                return jsonify(success=False, error="引擎暂时没有响应。已提交的任务可能仍在运行，请先查看进度，不要重复提交。"), 502
+        if needs_submission_gate(request.method, path):
+            # Configuration changes and request submission share one gate. It is
+            # held until the engine has accepted a background task into TaskManager.
+            with engine.lock:
+                engine.ensure_config_current()
+                return forward(path)
+        if needs_synced_config(request.method, path) and not state.get("configuration_synced"):
+            raise ConfigApplyUncertain(CONFIG_NOT_SYNCED)
+        return forward(path)
+
+    def forward(path):
+        try:
+            upstream = engine.request(request.method, "/api/" + path,
+                params=list(request.args.items(multi=True)), content=request.get_data(),
+                headers={k: v for k, v in request.headers if k.lower() in
+                         {"content-type", "accept", "accept-language"}}, timeout=300)
+        except httpx.HTTPError:
+            return jsonify(success=False, error="引擎暂时没有响应。已提交的任务可能仍在运行，请先查看进度，不要重复提交。"), 502
         headers = {k: v for k, v in upstream.headers.items() if k.lower() in
                    {"content-type", "content-disposition"}}
         return Response(upstream.content, status=upstream.status_code, headers=headers)

@@ -4,14 +4,18 @@
 """
 
 import os
-import json
+import threading
 import uuid
 import shutil
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from enum import Enum
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from ..config import Config
+from ..utils.atomic_io import read_json, write_json_atomic
+from ..utils.logger import get_logger
+
+logger = get_logger('mirofish.project')
 
 
 class ProjectStatus(str, Enum):
@@ -111,7 +115,27 @@ class ProjectManager:
     
     # 项目存储根目录
     PROJECTS_DIR = os.path.join(Config.UPLOAD_FOLDER, 'projects')
-    
+
+    _locks: Dict[str, threading.RLock] = {}
+    _locks_guard = threading.Lock()
+
+    @classmethod
+    def lock(cls, project_id: str) -> threading.RLock:
+        """检查项目状态再据此改动时要拿着，中间不会有别人插进来"""
+        with cls._locks_guard:
+            return cls._locks.setdefault(project_id, threading.RLock())
+
+    @classmethod
+    def update_project(cls, project_id: str, **changes: Any) -> Optional[Project]:
+        """只改给出的字段。长任务手里的旧副本不能整份存回去，会把这期间改的名字之类冲掉"""
+        with cls.lock(project_id):
+            project = cls.get_project(project_id)
+            if project is not None:
+                for name, value in changes.items():
+                    setattr(project, name, value)
+                cls.save_project(project)
+            return project
+
     @classmethod
     def _ensure_projects_dir(cls):
         """确保项目目录存在"""
@@ -178,8 +202,7 @@ class ProjectManager:
         project.updated_at = datetime.now().isoformat()
         meta_path = cls._get_project_meta_path(project.project_id)
         
-        with open(meta_path, 'w', encoding='utf-8') as f:
-            json.dump(project.to_dict(), f, ensure_ascii=False, indent=2)
+        write_json_atomic(meta_path, project.to_dict())
     
     @classmethod
     def get_project(cls, project_id: str) -> Optional[Project]:
@@ -197,10 +220,7 @@ class ProjectManager:
         if not os.path.exists(meta_path):
             return None
         
-        with open(meta_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        return Project.from_dict(data)
+        return Project.from_dict(read_json(meta_path))
     
     @classmethod
     def list_projects(cls, limit: Optional[int] = 50) -> List[Project]:
@@ -217,7 +237,12 @@ class ProjectManager:
         
         projects = []
         for project_id in os.listdir(cls.PROJECTS_DIR):
-            project = cls.get_project(project_id)
+            try:
+                project = cls.get_project(project_id)
+            except (OSError, ValueError, KeyError):
+                # 一个写坏的项目不能让其他项目都看不到，文件留着供人工查看
+                logger.warning("跳过读不出的项目: %s", project_id)
+                continue
             if project:
                 projects.append(project)
         

@@ -29,7 +29,7 @@ npm run desktop:build
 
 完成依赖安装和前端构建后，也可用 `npm run desktop:build:control` 或 `npm run desktop:build:full` 单独构建一版。只准备全量运行环境时使用 `npm run desktop:stage:full`。
 
-正式入口是 `desktop/main.cjs`、`desktop/preload.cjs`、`desktop/electron-builder.*.json` 和 `scripts/stage-full-runtime.py`。`scripts/build-windows.ps1`、旧 YAML 配置及 `packaging/electron` 为迁移参考，不参与当前构建。
+正式入口是 `desktop/main.cjs`、`desktop/preload.cjs`、`desktop/electron-builder.*.json` 和 `scripts/stage-full-runtime.py`。早期的两套桌面壳和打包脚本在 `legacy/`，不参与构建。
 
 ## 测试与发布
 
@@ -43,7 +43,7 @@ python scripts/audit-release.py packaging/full-runtime/mirofish
 
 全量暂存过程会排除 `.env`、上传记录、`studio_data`、`record_backups`、日志和数据库等本地数据。文件哈希清单用于检查暂存内容，不能替代密钥扫描。
 
-GitHub Actions 的 `Build Windows installers` 工作流在推送 `v*` 标签时运行，也可手动指定已有标签。它签出该标签的源码，安装锁定依赖，执行源码测试和密钥扫描，构建两版安装包，并在临时 Windows 环境中实际安装、启动及卸载全量版。检查包括服务版本、首页、图标、内置 Python、数据目录和卸载保留数据。
+GitHub Actions 的 `Build Windows installers` 工作流在推送 `desktop-v*` 标签时运行（例如 `desktop-v2.1.0`），也可手动指定已有标签。它签出该标签的源码，安装锁定依赖，执行源码测试和密钥扫描，构建两版安装包，并在临时 Windows 环境中实际安装、启动及卸载全量版。检查包括服务版本、首页、图标、内置 Python、数据目录和卸载保留数据。
 
 工作流要求标签与桌面版本一致，生成四个 EXE 的 SHA-256，上传后核对 GitHub 返回的哈希，再发布 Release。手动运行关闭 `publish` 时只保存工作流构建产物。`SHA256SUMS.txt` 随对应 Release 安装包提供，不作为源码中的固定校验表；下载时应使用同一 Release 的文件核验。
 

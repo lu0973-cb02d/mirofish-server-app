@@ -103,8 +103,8 @@
                 @click="selectProfile(profile)"
               >
                 <div class="profile-header">
-                  <span class="profile-realname">{{ profile.username || '未命名角色' }}</span>
-                  <span class="profile-username">@{{ profile.name || `agent_${idx}` }}</span>
+                  <span class="profile-realname">{{ profile.name || profile.username || '未命名角色' }}</span>
+                  <span class="profile-username">@{{ profile.username || `agent_${idx}` }}</span>
                 </div>
                 <div class="profile-meta">
                   <span class="profile-profession">{{ profile.profession || $t('step2.unknownProfession') }}</span>
@@ -170,23 +170,13 @@
               <div class="time-periods">
                 <div class="period-item">
                   <span class="period-label">{{ $t('step2.peakHours') }}</span>
-                  <span class="period-hours">{{ simulationConfig.time_config?.peak_hours?.join(':00, ') }}:00</span>
-                  <span class="period-multiplier">×{{ simulationConfig.time_config?.peak_activity_multiplier }}</span>
-                </div>
-                <div class="period-item">
-                  <span class="period-label">{{ $t('step2.workHours') }}</span>
-                  <span class="period-hours">{{ simulationConfig.time_config?.work_hours?.[0] }}:00-{{ simulationConfig.time_config?.work_hours?.slice(-1)[0] }}:00</span>
-                  <span class="period-multiplier">×{{ simulationConfig.time_config?.work_activity_multiplier }}</span>
-                </div>
-                <div class="period-item">
-                  <span class="period-label">{{ $t('step2.morningHours') }}</span>
-                  <span class="period-hours">{{ simulationConfig.time_config?.morning_hours?.[0] }}:00-{{ simulationConfig.time_config?.morning_hours?.slice(-1)[0] }}:00</span>
-                  <span class="period-multiplier">×{{ simulationConfig.time_config?.morning_activity_multiplier }}</span>
+                  <span class="period-hours">{{ simulationConfig.time_config?.peak_hours?.length ? `${simulationConfig.time_config.peak_hours.join(':00, ')}:00` : '-' }}</span>
+                  <span class="period-multiplier">×{{ simulationConfig.time_config?.peak_activity_multiplier ?? '-' }}</span>
                 </div>
                 <div class="period-item">
                   <span class="period-label">{{ $t('step2.offPeakHours') }}</span>
-                  <span class="period-hours">{{ simulationConfig.time_config?.off_peak_hours?.[0] }}:00-{{ simulationConfig.time_config?.off_peak_hours?.slice(-1)[0] }}:00</span>
-                  <span class="period-multiplier">×{{ simulationConfig.time_config?.off_peak_activity_multiplier }}</span>
+                  <span class="period-hours">{{ simulationConfig.time_config?.off_peak_hours?.length ? `${simulationConfig.time_config.off_peak_hours[0]}:00-${simulationConfig.time_config.off_peak_hours.slice(-1)[0]}:00` : '-' }}</span>
+                  <span class="period-multiplier">×{{ simulationConfig.time_config?.off_peak_activity_multiplier ?? '-' }}</span>
                 </div>
               </div>
             </div>
@@ -240,99 +230,19 @@
                   <div class="agent-params">
                     <div class="param-group">
                       <div class="param-item">
-                        <span class="param-label">{{ $t('step2.postsPerHour') }}</span>
-                        <span class="param-value">{{ agent.posts_per_hour }}</span>
-                      </div>
-                      <div class="param-item">
-                        <span class="param-label">{{ $t('step2.commentsPerHour') }}</span>
-                        <span class="param-value">{{ agent.comments_per_hour }}</span>
-                      </div>
-                      <div class="param-item">
-                        <span class="param-label">{{ $t('step2.responseDelay') }}</span>
-                        <span class="param-value">{{ agent.response_delay_min }}-{{ agent.response_delay_max }}min</span>
-                      </div>
-                    </div>
-                    <div class="param-group">
-                      <div class="param-item">
                         <span class="param-label">{{ $t('step2.activityLevel') }}</span>
-                        <span class="param-value with-bar">
+                        <span v-if="Number.isFinite(agent.activity_level)" class="param-value with-bar">
                           <span class="mini-bar" :style="{ width: (agent.activity_level * 100) + '%' }"></span>
                           {{ (agent.activity_level * 100).toFixed(0) }}%
                         </span>
+                        <span v-else class="param-value">-</span>
                       </div>
                       <div class="param-item">
                         <span class="param-label">{{ $t('step2.sentimentBias') }}</span>
                         <span class="param-value" :class="agent.sentiment_bias > 0 ? 'positive' : agent.sentiment_bias < 0 ? 'negative' : 'neutral'">
-                          {{ agent.sentiment_bias > 0 ? '+' : '' }}{{ agent.sentiment_bias?.toFixed(1) }}
+                          {{ agent.sentiment_bias > 0 ? '+' : '' }}{{ agent.sentiment_bias?.toFixed(1) ?? '-' }}
                         </span>
                       </div>
-                      <div class="param-item">
-                        <span class="param-label">{{ $t('step2.influenceWeight') }}</span>
-                        <span class="param-value highlight">{{ agent.influence_weight?.toFixed(1) }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 平台配置 -->
-            <div class="config-block">
-              <div class="config-block-header">
-                <span class="config-block-title">{{ $t('step2.recommendAlgoConfig') }}</span>
-              </div>
-              <div class="platforms-grid">
-                <div v-if="simulationConfig.twitter_config" class="platform-card">
-                  <div class="platform-card-header">
-                    <span class="platform-name">{{ $t('step2.platform1Name') }}</span>
-                  </div>
-                  <div class="platform-params">
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.recencyWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.twitter_config.recency_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.popularityWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.twitter_config.popularity_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.relevanceWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.twitter_config.relevance_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.viralThreshold') }}</span>
-                      <span class="param-value">{{ simulationConfig.twitter_config.viral_threshold }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.echoChamberStrength') }}</span>
-                      <span class="param-value">{{ simulationConfig.twitter_config.echo_chamber_strength }}</span>
-                    </div>
-                  </div>
-                </div>
-                <div v-if="simulationConfig.reddit_config" class="platform-card">
-                  <div class="platform-card-header">
-                    <span class="platform-name">{{ $t('step2.platform2Name') }}</span>
-                  </div>
-                  <div class="platform-params">
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.recencyWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.reddit_config.recency_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.popularityWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.reddit_config.popularity_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.relevanceWeight') }}</span>
-                      <span class="param-value">{{ simulationConfig.reddit_config.relevance_weight }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.viralThreshold') }}</span>
-                      <span class="param-value">{{ simulationConfig.reddit_config.viral_threshold }}</span>
-                    </div>
-                    <div class="param-row">
-                      <span class="param-label">{{ $t('step2.echoChamberStrength') }}</span>
-                      <span class="param-value">{{ simulationConfig.reddit_config.echo_chamber_strength }}</span>
                     </div>
                   </div>
                 </div>
@@ -378,27 +288,10 @@
           </p>
 
           <div v-if="simulationConfig?.event_config" class="orchestration-content">
-            <!-- 叙事方向 -->
-            <div class="narrative-box">
-              <span class="box-label narrative-label">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="special-icon">
-                  <path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z" stroke="url(#paint0_linear)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M16.24 7.76L14.12 14.12L7.76 16.24L9.88 9.88L16.24 7.76Z" fill="url(#paint0_linear)" stroke="url(#paint0_linear)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                  <defs>
-                    <linearGradient id="paint0_linear" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#FF5722"/>
-                      <stop offset="1" stop-color="#FF9800"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-                {{ $t('step2.narrativeDirection') }}
-              </span>
-              <p class="narrative-text">{{ simulationConfig.event_config.narrative_direction }}</p>
-            </div>
-
             <!-- 热点话题 -->
             <div class="topics-section">
               <span class="box-label">{{ $t('step2.initialHotTopics') }}</span>
+              <p class="description">{{ $t('step2.hotTopicsHint') }}</p>
               <div class="hot-topics-grid">
                 <span v-for="topic in simulationConfig.event_config.hot_topics" :key="topic" class="hot-topic-tag">
                   # {{ topic }}
@@ -416,7 +309,7 @@
                     <div class="post-header">
                       <span class="post-role">{{ post.poster_type }}</span>
                       <span class="post-agent-info">
-                        <span class="post-id">角色 {{ post.poster_agent_id }}</span>
+                        <span class="post-id">{{ profiles[post.poster_agent_id]?.name || `角色 ${post.poster_agent_id}` }}</span>
                         <span class="post-username">@{{ getAgentUsername(post.poster_agent_id) }}</span>
                       </span>
                     </div>
@@ -466,7 +359,7 @@
                     <span class="val-unit">{{ $t('step2.roundsUnit') }}</span>
                   </div>
                   <div class="slider-meta-info">
-                    <span id="rounds-guidance">先用 {{ recommendedRounds }} 轮验证；轮数越多，调用开销通常越高</span>
+                    <span id="rounds-guidance">先用 {{ recommendedRounds }} 轮验证</span>
                   </div>
                 </div>
 
@@ -519,6 +412,27 @@
             <p v-if="useCustomRounds && !roundsValid" class="rounds-error" role="status">请输入 1 到 {{ autoGeneratedRounds }} 之间的整数轮数。</p>
           </div>
 
+          <div v-if="simulationConfig && autoGeneratedRounds" class="run-settings">
+            <fieldset class="platform-choice">
+              <legend>{{ $t('step2.platformLegend') }}</legend>
+              <label v-for="option in platformOptions" :key="option.value">
+                <input type="radio" name="run-platform" :value="option.value" v-model="platform">
+                {{ $t(option.label) }}
+              </label>
+              <p class="setting-hint">{{ $t('step2.platformHint') }}</p>
+            </fieldset>
+            <label class="setting-row">
+              <span>{{ $t('step2.maxRequests') }}</span>
+              <input id="max-requests" type="number" class="rounds-number" v-model="maxRequests" min="1" step="1" :placeholder="$t('step2.maxRequestsPlaceholder')" :aria-invalid="!requestsValid">
+            </label>
+            <p v-if="!requestsValid" class="rounds-error" role="status">{{ $t('step2.maxRequestsError') }}</p>
+            <label class="setting-row">
+              <span>{{ $t('step2.autoReport') }}</span>
+              <input id="auto-report" type="checkbox" role="switch" v-model="autoReport">
+            </label>
+            <p v-if="estimate" class="setting-estimate" role="status">{{ $t(estimate.high ? 'step2.estimate' : 'step2.estimateNone', estimate) }}</p>
+          </div>
+
           <div class="action-group dual">
             <button 
               class="action-btn secondary"
@@ -545,8 +459,8 @@
           <div class="modal-header">
           <div class="modal-header-info">
             <div class="modal-name-row">
-              <span class="modal-realname">{{ selectedProfile.username }}</span>
-              <span class="modal-username">@{{ selectedProfile.name }}</span>
+              <span class="modal-realname">{{ selectedProfile.name || selectedProfile.username }}</span>
+              <span class="modal-username">@{{ selectedProfile.username }}</span>
             </div>
             <span class="modal-profession">{{ selectedProfile.profession }}</span>
           </div>
@@ -648,7 +562,8 @@ import {
   getSimulation,
   getPrepareStatus,
   getSimulationProfilesRealtime,
-  getSimulationConfigRealtime
+  getSimulationConfigRealtime,
+  getSimulationEstimate
 } from '../api/simulation'
 
 const props = defineProps({
@@ -667,7 +582,6 @@ const profiles = ref([])
 const expectedTotal = ref(null)
 const simulationConfig = ref(null)
 const selectedProfile = ref(null)
-const currentSimulation = ref(null)
 const preparationStatus = ref('loading')
 const preparationReady = ref(false)
 const prepareError = ref('')
@@ -677,6 +591,17 @@ const isRestoring = ref(false)
 const prepareSubmitting = ref(false)
 const useCustomRounds = ref(true)
 const customMaxRounds = ref(10)
+const platformOptions = [
+  { value: 'parallel', label: 'step2.platformBoth' },
+  { value: 'twitter', label: 'step2.platformTwitterOnly' },
+  { value: 'reddit', label: 'step2.platformRedditOnly' }
+]
+const platform = ref('parallel')
+const maxRequests = ref('')
+const autoReport = ref(true)
+const estimate = ref(null)
+let estimateTimer = null
+let estimateRevision = 0
 
 let pollTimer = null
 let revision = 0
@@ -710,6 +635,30 @@ watch(autoGeneratedRounds, (rounds) => {
   if (rounds && customMaxRounds.value > rounds) customMaxRounds.value = rounds
 })
 
+// 数字输入框清空时是空串，表示不设上限
+const requestsValid = computed(() => maxRequests.value === '' || (Number.isInteger(Number(maxRequests.value)) && Number(maxRequests.value) > 0))
+
+// 估算拿不到就不显示，不影响开跑
+watch(() => {
+  if (!preparationReady.value || !autoGeneratedRounds.value || (useCustomRounds.value && !roundsValid.value)) return ''
+  return JSON.stringify({ platform: platform.value, ...(useCustomRounds.value && { max_rounds: customMaxRounds.value }) })
+}, (key) => {
+  clearTimeout(estimateTimer)
+  const token = ++estimateRevision
+  estimate.value = null
+  if (!key) return
+  estimateTimer = setTimeout(async () => {
+    try {
+      const { data } = await getSimulationEstimate(props.simulationId, JSON.parse(key))
+      if (token === estimateRevision && Number.isFinite(data?.low) && Number.isFinite(data?.high)) {
+        estimate.value = { low: data.low, high: data.high }
+      }
+    } catch {
+      // 旧服务端没有这个接口，或环境还没准备好
+    }
+  }, 400)
+})
+
 const connectionWarning = computed(() => Object.values(readErrors).filter(Boolean).join(' '))
 const configIssue = computed(() => {
   const config = simulationConfig.value
@@ -718,18 +667,16 @@ const configIssue = computed(() => {
   if (!Array.isArray(config.agent_configs) || !config.agent_configs.length) return '角色活动配置尚未齐全。'
   if (profiles.value.length < config.agent_configs.length) return '角色资料尚未全部读取完成。'
   if (!Array.isArray(config.event_config?.initial_posts) || !Array.isArray(config.event_config?.hot_topics)) return '初始事件配置尚未齐全。'
-  if (currentSimulation.value?.enable_twitter !== false && !config.twitter_config) return 'Twitter 平台配置尚未齐全。'
-  if (currentSimulation.value?.enable_reddit !== false && !config.reddit_config) return 'Reddit 平台配置尚未齐全。'
   return ''
 })
-const canStartSimulation = computed(() => preparationReady.value && !configIssue.value && !prepareError.value && !actionError.value && !connectionWarning.value && !isRestoring.value && !prepareSubmitting.value && (!useCustomRounds.value || roundsValid.value))
+const canStartSimulation = computed(() => preparationReady.value && !configIssue.value && !prepareError.value && !actionError.value && !connectionWarning.value && !isRestoring.value && !prepareSubmitting.value && requestsValid.value && (!useCustomRounds.value || roundsValid.value))
 const canRetryPrepare = computed(() => !!prepareError.value || preparationStatus.value === 'created')
 const preparationTitle = computed(() => {
   if (prepareSubmitting.value) return '正在提交环境准备'
   if (prepareError.value) return '环境准备未完成'
   if (actionError.value) return '暂时无法开始准备'
   if (connectionWarning.value) return '连接暂时中断'
-  if (preparationReady.value && !configIssue.value) return '环境已就绪，可以选择推演轮数'
+  if (preparationReady.value && !configIssue.value) return '环境已就绪，可以选择推演轮数和平台'
   if (preparationReady.value) return '正在核对已保存的准备结果'
   if (preparationStatus.value === 'created') return '环境尚未开始准备'
   if (preparationStatus.value === 'preparing') return phase.value >= 3 ? '正在完成环境准备' : phase.value >= 2 ? '正在生成双平台配置' : '正在生成角色资料'
@@ -868,7 +815,6 @@ const submitPreparation = async (simulationId, token) => {
 const readPreparation = async (simulationId, token, options) => {
   const state = unwrap(await getSimulation(simulationId))
   if (!isCurrent(token)) return false
-  currentSimulation.value = state
   const data = unwrap(await getPrepareStatus({ simulation_id: simulationId }))
   if (!isCurrent(token)) return false
   readErrors.state = ''
@@ -955,7 +901,12 @@ const restorePreparation = async (options = {}) => {
 const retryPreparation = () => restorePreparation({ manualRetry: true })
 const handleStartSimulation = () => {
   if (!canStartSimulation.value) return
-  const params = useCustomRounds.value ? { maxRounds: customMaxRounds.value } : {}
+  const params = {
+    platform: platform.value,
+    maxRounds: useCustomRounds.value ? customMaxRounds.value : null,
+    maxRequests: maxRequests.value === '' ? null : Number(maxRequests.value),
+    autoReport: autoReport.value
+  }
   addLog(`准备进入推演，共 ${useCustomRounds.value ? customMaxRounds.value : autoGeneratedRounds.value} 轮。`)
   emit('next-step', params)
 }
@@ -980,7 +931,6 @@ watch(() => props.simulationId, (simulationId) => {
   profiles.value = []
   expectedTotal.value = null
   simulationConfig.value = null
-  currentSimulation.value = null
   selectedProfile.value = null
   prepareError.value = ''
   actionError.value = ''
@@ -995,6 +945,8 @@ watch(() => props.simulationId, (simulationId) => {
 onUnmounted(() => {
   disposed = true
   revision += 1
+  estimateRevision += 1
+  clearTimeout(estimateTimer)
   stopPolling()
 })
 </script>
@@ -1040,6 +992,13 @@ onUnmounted(() => {
 .preparation-btn.secondary { background: white; color: #20654f; border-color: #bdd1c7; }
 .preparation-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .badge.error { color: #9c3d25; background: #ffe8e1; }
+.run-settings { margin-top: 16px; padding-top: 16px; border-top: 1px solid #EAEAEA; display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.platform-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.platform-choice legend { font-weight: 600; margin-bottom: 8px; }
+.platform-choice label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.setting-hint { flex-basis: 100%; margin: 0; color: #666; font-size: 12px; }
+.setting-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.setting-estimate { margin: 0; color: #20654f; }
 .rounds-number { width: 100px; min-height: 44px; border: 1px solid #c9d6d0; border-radius: 6px; padding: 4px 8px; background: white; }
 .rounds-number[aria-invalid="true"] { border-color: #b2573d; }
 .rounds-error { margin: 12px 0 0; color: #9c3d25; font-size: 13px; }
@@ -1658,7 +1617,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid #358c72; outline-
 
 .param-group {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -1704,47 +1663,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid #358c72; outline-
 
 .param-value.neutral {
   color: #64748B;
-}
-
-.param-value.highlight {
-  color: #6366F1;
-}
-
-/* Platforms Grid */
-.platforms-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-
-.platform-card {
-  background: #F9F9F9;
-  padding: 14px;
-  border-radius: 6px;
-}
-
-.platform-card-header {
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #E5E5E5;
-}
-
-.platform-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: #333;
-}
-
-.platform-params {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.param-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
 }
 
 .param-label {
@@ -2105,45 +2023,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid #358c72; outline-
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-bottom: 12px;
-}
-
-.narrative-box {
-  background: #FFFFFF;
-  padding: 20px 24px;
-  border-radius: 12px;
-  border: 1px solid #EEF2F6;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.03);
-  transition: all 0.3s ease;
-}
-
-.narrative-box .box-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #666;
-  font-size: 13px;
-  letter-spacing: 0.5px;
-  margin-bottom: 12px;
-  font-weight: 600;
-}
-
-.special-icon {
-  filter: drop-shadow(0 2px 4px rgba(255, 87, 34, 0.2));
-  transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.narrative-box:hover .special-icon {
-  transform: rotate(180deg);
-}
-
-.narrative-text {
-  font-family: 'Inter', 'Noto Sans SC', system-ui, sans-serif;
-  font-size: 14px;
-  color: #334155;
-  line-height: 1.8;
-  margin: 0;
-  text-align: justify;
-  letter-spacing: 0.01em;
 }
 
 .topics-section {

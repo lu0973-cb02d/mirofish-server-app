@@ -13,8 +13,11 @@ warnings.filterwarnings("ignore", message=".*resource_tracker.*")
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from .config import Config
+from .utils.errors import Refused
+from .utils.failures import explain_failure
 from .utils.logger import setup_logger, get_logger
 
 
@@ -46,14 +49,18 @@ def create_app(config_class=Config):
         CORS(app, resources={r"/api/*": {"origins": ["http://127.0.0.1:3000", "http://localhost:3000"]}})
     
     # 注册模拟进程清理函数（确保服务器关闭时终止所有模拟进程）
+    from .services import graph_jobs, preparation
+    from .services.report_agent import ReportManager
     from .services.simulation_runner import SimulationRunner
     SimulationRunner.register_cleanup()
     if should_log_startup:
         logger.info("已注册模拟进程清理函数")
-    # 上次关闭时被一起结束的采访环境，状态文件可能还写着"在运行"
-    stale_envs = SimulationRunner.reconcile_stale_environments()
-    if stale_envs:
-        logger.info(f"已把失效的采访环境标为关闭: {stale_envs}")
+    # 上次没来得及收尾的图谱、推演、采访环境和报告，状态可能还写着"进行中"
+    recovered = (graph_jobs.recover_after_restart() + preparation.recover_after_restart()
+                 + SimulationRunner.recover_after_restart()
+                 + ReportManager.fail_interrupted())
+    if recovered:
+        logger.info(f"已收拾上次中断的任务: {recovered}")
     
     # 请求日志中间件
     @app.before_request
@@ -84,6 +91,18 @@ def create_app(config_class=Config):
         logger.debug(f"响应: {response.status_code}")
         return response
     
+    # 接口自己没处理的错误，也要用能看懂的话说清楚
+    @app.errorhandler(Exception)
+    def explain_error(error):
+        if isinstance(error, Refused):
+            return jsonify(success=False, error=str(error), **error.details), error.status
+        if isinstance(error, RequestEntityTooLarge):
+            return jsonify(success=False, error=f"上传的文件太大，一次最多 {app.config['MAX_CONTENT_LENGTH'] >> 20} MB。"), 413
+        if isinstance(error, HTTPException):
+            return jsonify(success=False, error=error.description), error.code
+        get_logger('mirofish.request').exception(f"请求出错: {request.method} {request.path}")
+        return jsonify(success=False, error=explain_failure(error)), 500
+
     # 注册蓝图
     from .api import graph_bp, simulation_bp, report_bp
     app.register_blueprint(graph_bp, url_prefix='/api/graph')

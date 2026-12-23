@@ -4,7 +4,7 @@
     <aside class="studio-sidebar" aria-label="工作台导航">
       <router-link class="studio-brand" to="/" aria-label="MiroFish Studio 工作台">
         <span class="brand-symbol"><Icon name="spark" /></span>
-        <span class="brand-type">MiroFish<span>STUDIO <i>v{{ status.version || '1.1.0' }}</i></span></span>
+        <span class="brand-type">MiroFish<span>STUDIO <i v-if="status.version">v{{ status.version }}</i></span></span>
       </router-link>
       <div class="sidebar-label">工作空间</div>
       <nav class="studio-nav">
@@ -22,7 +22,7 @@
     <main id="studio-main" class="studio-main" tabindex="-1">
       <header class="topbar">
         <div class="breadcrumb">本地工作台 <span>/</span> <strong>{{ currentNavigation.name }}</strong></div>
-        <div class="topbar-actions"><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? '本地服务已连接' : initialLoading ? '正在连接' : '连接中断' }}</span><span class="version-pill">v{{ status.version || '1.1.0' }}</span><button class="icon-button" type="button" aria-label="刷新工作台状态" title="刷新状态" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
+        <div class="topbar-actions"><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? '本地服务已连接' : initialLoading ? '正在连接' : '连接中断' }}</span><span v-if="status.version" class="version-pill">v{{ status.version }}</span><button class="icon-button" type="button" aria-label="刷新工作台状态" title="刷新状态" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
       </header>
 
       <div class="workspace">
@@ -71,7 +71,7 @@
           </section>
 
           <div class="dashboard-bottom">
-            <section class="surface recent-card"><div class="section-title"><h2>最近的推演</h2><button class="text-button" @click="setTab('records')">全部记录<Icon name="arrow" /></button></div><div v-if="recordsLoading" class="empty-state compact"><Icon class="spinning" name="loader" /><p>正在读取记录…</p></div><div v-else-if="recordsError" class="empty-state compact"><Icon name="info" /><p>{{ recordsError }}</p><button class="text-button" @click="loadRecords">重试</button></div><div v-else-if="!recentProjects.length" class="empty-state compact"><span class="empty-icon"><Icon name="folder" /></span><h3>还没有推演项目</h3><p>创建推演后，最近的项目会出现在这里。</p><button class="text-button" :disabled="!canCreate" @click="openNew">创建第一条推演<Icon name="arrow" /></button></div><div v-else class="recent-list"><button v-for="project in recentProjects" :key="project.project_id" class="recent-row" :disabled="!engineReady" @click="openRecord(project)"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><span class="recent-main"><strong>{{ project.name || '未命名推演' }}</strong><small>{{ formatDate(project.created_at) }}</small></span><span class="badge badge-neutral">{{ recordStatus(project.report_status || project.simulation_status || project.status) }}</span><Icon name="chevron" /></button></div><p v-if="recentProjects.length && !engineReady" class="card-bottom-note">启动引擎后，即可打开已有项目。</p></section>
+            <section class="surface recent-card"><div class="section-title"><h2>最近的推演</h2><button class="text-button" @click="setTab('records')">全部记录<Icon name="arrow" /></button></div><div v-if="recordsLoading" class="empty-state compact"><Icon class="spinning" name="loader" /><p>正在读取记录…</p></div><div v-else-if="recordsError" class="empty-state compact"><Icon name="info" /><p>{{ recordsError }}</p><button class="text-button" @click="loadRecords">重试</button></div><div v-else-if="!recentProjects.length" class="empty-state compact"><span class="empty-icon"><Icon name="folder" /></span><h3>还没有推演项目</h3><p>创建推演后，最近的项目会出现在这里。</p><button class="text-button" :disabled="!canCreate" @click="openNew">创建第一条推演<Icon name="arrow" /></button></div><div v-else class="recent-list"><button v-for="project in recentProjects" :key="project.project_id" class="recent-row" :disabled="!engineReady" @click="openRecord(project)"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><span class="recent-main"><strong>{{ project.name || '未命名推演' }}</strong><small>{{ formatDate(project.created_at) }}</small></span><span class="badge badge-neutral">{{ projectStatus(project) }}</span><Icon name="chevron" /></button></div><p v-if="recentProjects.length && !engineReady" class="card-bottom-note">启动引擎后，即可打开已有项目。</p></section>
             <section class="surface current-card"><div class="section-title"><h2>当前配置</h2><span class="quiet-label">新任务使用</span></div><button class="current-config" @click="setTab('models')"><span class="config-icon"><Icon name="cpu" /></span><span><small>AI 模型</small><strong>{{ activeModel?.name || '尚未选择模型预设' }}</strong><em>{{ activeModel?.model || '添加并设为当前，即可使用' }}</em></span><Icon name="chevron" /></button><button class="current-config" @click="setTab('zep')"><span class="config-icon"><Icon name="link" /></span><span><small>Zep 记忆连接</small><strong>{{ status.zep?.active_name || activeZep?.name || '尚未配置 Zep' }}</strong><em>{{ config.auto_zep ? '自动切换已开启' : '自动切换已关闭' }} · {{ config.zep.length }} 个已存连接</em></span><Icon name="chevron" /></button><div class="local-note"><Icon name="shield" /><p>密钥由本机加密保存；调用时发送给你配置的服务。</p></div></section>
           </div>
           <details class="logs-panel" @toggle="onLogsToggle"><summary><span><Icon name="activity" />运行日志</span><span>遇到问题时查看<Icon name="chevron" /></span></summary><div class="logs-toolbar"><span>最近的运行信息</span><button class="text-button" :disabled="logsLoading" @click="loadLogs"><Icon name="refresh" :class="{ spinning: logsLoading }" />刷新</button></div><pre class="log-output">{{ logsLoading && !logs.length ? '正在读取日志…' : logsError || logs.join('\n') || '暂无运行日志。' }}</pre></details>
@@ -112,7 +112,7 @@
 
         <template v-else-if="tab === 'records'">
           <section class="page-heading"><div><h1>记录与备份</h1><p class="page-description">查看本机推演，创建记录备份，在需要时恢复。</p></div><button class="button button-primary" :disabled="!!action || !connected" @click="createBackup"><Icon :name="action === 'create-backup' ? 'loader' : 'archive'" :class="{ spinning: action === 'create-backup' }" />{{ action === 'create-backup' ? '正在备份…' : '立即备份记录' }}</button></section>
-          <section class="surface records-panel"><div class="section-title"><h2>推演记录 <span class="count-label">{{ records.projects.length }}</span></h2><div class="search-field"><Icon name="search" /><input v-model="recordQuery" type="search" aria-label="搜索推演记录" placeholder="搜索推演名称" /></div></div><div v-if="recordsLoading && !records.projects.length" class="empty-state"><Icon class="spinning" name="loader" /><p>正在读取推演记录…</p></div><div v-else-if="recordsError" class="empty-state"><Icon name="info" /><p>{{ recordsError }}</p><button class="button button-soft" @click="loadRecords">重新读取</button></div><div v-else-if="!filteredProjects.length" class="empty-state"><span class="empty-icon"><Icon :name="recordQuery ? 'search' : 'folder'" /></span><h3>{{ recordQuery ? '没有匹配的推演' : '这里还没有推演记录' }}</h3><p>{{ recordQuery ? '换一个关键词试试。' : '新建推演后，项目与报告会在这里集中管理。' }}</p></div><div v-else class="table-scroll"><table class="records-table"><thead><tr><th scope="col">项目</th><th scope="col">创建时间</th><th scope="col">进度</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="project in filteredProjects" :key="project.project_id"><td><div class="table-project"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><div><strong>{{ project.name || '未命名推演' }}</strong><small>{{ project.report_id ? '已关联报告' : project.simulation_id ? '已关联推演' : '项目材料' }}</small></div></div></td><td>{{ formatDate(project.created_at) }}</td><td><span class="badge badge-neutral">{{ recordStatus(project.report_status || project.simulation_status || project.status) }}</span></td><td><button class="text-button" :disabled="!engineReady" @click="openRecord(project)">{{ project.report_id ? '查看报告' : '继续查看' }}<Icon name="arrow" /></button></td></tr></tbody></table></div><p v-if="records.projects.length && !engineReady" class="card-bottom-note">请先在工作台启动引擎，再打开已有项目。</p></section>
+          <section class="surface records-panel"><div class="section-title"><h2>推演记录 <span class="count-label">{{ records.projects.length }}</span></h2><div class="search-field"><Icon name="search" /><input v-model="recordQuery" type="search" aria-label="搜索推演记录" placeholder="搜索推演名称" /></div></div><div v-if="recordsLoading && !records.projects.length" class="empty-state"><Icon class="spinning" name="loader" /><p>正在读取推演记录…</p></div><div v-else-if="recordsError" class="empty-state"><Icon name="info" /><p>{{ recordsError }}</p><button class="button button-soft" @click="loadRecords">重新读取</button></div><div v-else-if="!filteredProjects.length" class="empty-state"><span class="empty-icon"><Icon :name="recordQuery ? 'search' : 'folder'" /></span><h3>{{ recordQuery ? '没有匹配的推演' : '这里还没有推演记录' }}</h3><p>{{ recordQuery ? '换一个关键词试试。' : '新建推演后，项目与报告会在这里集中管理。' }}</p></div><div v-else class="table-scroll"><table class="records-table"><thead><tr><th scope="col">项目</th><th scope="col">创建时间</th><th scope="col">进度</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="project in filteredProjects" :key="project.project_id"><td><div class="table-project"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><div><strong>{{ project.name || '未命名推演' }}</strong><small>{{ project.report_id ? '已关联报告' : project.simulation_id ? '已关联推演' : '项目材料' }}</small></div></div></td><td>{{ formatDate(project.created_at) }}</td><td><span class="badge badge-neutral">{{ projectStatus(project) }}</span></td><td><button class="text-button" :disabled="!engineReady" @click="openRecord(project)">{{ project.report_id ? '查看报告' : '继续查看' }}<Icon name="arrow" /></button><button v-if="project.previous_report_id && !project.report_id" class="text-button" :disabled="!engineReady" @click="openReport(project.previous_report_id)">查看上一份报告</button></td></tr></tbody></table></div><p v-if="records.projects.length && !engineReady" class="card-bottom-note">请先在工作台启动引擎，再打开已有项目。</p></section>
           <section class="surface backups-panel"><div class="section-title"><div><h2>记录备份 <span class="count-label">{{ backups.length }}</span></h2><p class="section-subtitle">备份包含推演记录，不包含 API Key。</p></div><button class="text-button" :disabled="backupsLoading" @click="loadBackups"><Icon name="refresh" :class="{ spinning: backupsLoading }" />刷新</button></div><div v-if="backupsLoading && !backups.length" class="empty-state compact"><Icon class="spinning" name="loader" /><p>正在读取备份…</p></div><div v-else-if="backupsError" class="empty-state compact"><Icon name="info" /><p>{{ backupsError }}</p><button class="text-button" @click="loadBackups">重试</button></div><div v-else-if="!backups.length" class="empty-state compact"><span class="empty-icon"><Icon name="archive" /></span><h3>还没有记录备份</h3><p>点击「立即备份记录」，在本机保存当前记录。</p></div><div v-else class="backup-list"><div v-for="backup in backups" :key="backup.name" class="backup-row"><span class="backup-file-icon"><Icon name="archive" /></span><div class="backup-details"><strong :title="backup.name">{{ backup.name }}</strong><small>{{ formatDate(backup.created_at) }} <span>·</span> {{ formatSize(backup.size) }}<template v-if="backup.file_count != null"> <span>·</span> {{ backup.file_count }} 个文件</template></small></div><button class="button button-small button-outline" :disabled="!!action || !connected || status.engine?.state !== 'stopped'" :title="status.engine?.state !== 'stopped' ? '停止引擎后可以恢复记录' : '恢复此备份'" @click="restoreBackup(backup)"><Icon :name="action === `restore-${backup.name}` ? 'loader' : 'refresh'" :class="{ spinning: action === `restore-${backup.name}` }" />{{ action === `restore-${backup.name}` ? '恢复中…' : '恢复' }}</button></div></div><div class="backup-guidance"><Icon name="info" /><div><p>恢复需要先停止推演引擎；恢复前会为当前数据创建回退备份。</p><p>有记录变化时每 15 分钟自动备份，保留最近 20 份自动备份。页面断线可继续查看；程序中断不会自动从中间轮次续跑。</p><p v-if="status.paths?.backups" class="path-note">备份位置 <code>{{ status.paths.backups }}</code></p></div></div></section>
         </template>
 
@@ -407,7 +407,7 @@ async function saveModel() {
     const saved = config.models.find(item => item.id === (modelForm.id || data?.id || data?.model?.id)) || config.models.find(item => !previousIds.has(item.id) && item.name === modelForm.name && item.base_url === modelForm.base_url && item.model === modelForm.model)
     if (saved) modelForm.id = saved.id
     await nextTick()
-    modelFeedback.value = { type: 'success', message: saved?.id === config.active_model_id ? '当前预设已更新，新任务将使用更新后的配置。' : '预设已保存。点击对应卡片的「设为当前」即可使用。' }
+    modelFeedback.value = { type: 'success', message: saved?.id !== config.active_model_id ? '预设已保存。点击对应卡片的「设为当前」即可使用。' : previousIds.has(saved?.id) ? '当前预设已更新，新任务将使用更新后的配置。' : '预设已保存，并设为当前模型。' }
     return data
   }, '模型预设已保存。')
 }
@@ -459,7 +459,7 @@ async function saveZep() {
     const saved = config.zep.find(item => item.id === (zepForm.id || data?.id || data?.connection?.id)) || config.zep.find(item => !previousIds.has(item.id) && item.name === zepForm.name && item.group === zepForm.group)
     if (saved) zepForm.id = saved.id
     await nextTick()
-    zepFeedback.value = { type: 'success', message: 'Zep 连接已保存，可在连接卡片设为当前使用。' }
+    zepFeedback.value = { type: 'success', message: saved?.id !== config.active_zep_id ? 'Zep 连接已保存，可在连接卡片设为当前使用。' : previousIds.has(saved?.id) ? '当前 Zep 连接已更新。' : 'Zep 连接已保存，并设为当前连接。' }
     return data
   }, 'Zep 连接已保存。')
 }
@@ -496,7 +496,7 @@ async function restoreBackup(backup) {
 
 function openRecord(project) {
   if (!engineReady.value) return
-  if (project.report_id) router.push(`/report/${encodeURIComponent(project.report_id)}`)
+  if (project.report_id) openReport(project.report_id)
   else if (project.simulation_id) {
     const hasRun = project.simulation_run_status && project.simulation_run_status !== 'idle'
     router.push(`/simulation/${encodeURIComponent(project.simulation_id)}${hasRun ? '/start' : ''}`)
@@ -504,12 +504,21 @@ function openRecord(project) {
   else if (project.project_id) router.push(`/process/${encodeURIComponent(project.project_id)}`)
 }
 
+function openReport(reportId) { if (engineReady.value) router.push(`/report/${encodeURIComponent(reportId)}`) }
+
 function endpointLabel(value) { try { return new URL(value).host } catch { return value || '自定义服务' } }
 function formatDate(value) { if (!value) return '时间未知'; const date = new Date(value); return Number.isNaN(date.getTime()) ? '时间未知' : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) }
 function formatSize(value) { const bytes = Number(value); if (!Number.isFinite(bytes)) return '大小未知'; if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`; return `${(bytes / 1024 ** 3).toFixed(1)} GB` }
 function formatUptime(value) { const minutes = Math.floor(Number(value) / 60); if (minutes < 1) return '不足 1 分钟'; if (minutes < 60) return `${minutes} 分钟`; return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟` }
 function formatLatency(value) { return Number(value) >= 1000 ? `${(Number(value) / 1000).toFixed(1)} 秒` : `${Math.round(Number(value))} 毫秒` }
-function recordStatus(value) { return ({ created: '已创建', pending: '等待开始', init: '已创建', initialized: '已创建', uploaded: '材料已上传', ontology_generated: '本体已生成', graph_building: '构建图谱中', graph_completed: '图谱已就绪', preparing: '准备中', ready: '已就绪', running: '推演中', completed: '已完成', stopped: '已停止', failed: '需要处理', error: '需要处理', reporting: '生成报告中', report_completed: '报告已生成' })[value] || value || '已保存' }
+// 出错停下的推演不写成「已停止」，那是用户自己停的
+function projectStatus(project) {
+  const run = records.simulations.find(item => item.simulation_id === project.simulation_id)
+  if (!project.report_status && run?.status === 'stopped' && run.error) return '提前结束'
+  if (['pending', 'planning', 'generating'].includes(project.report_status)) return '生成报告中'
+  return recordStatus(project.report_status || project.simulation_status || project.status)
+}
+function recordStatus(value) { return ({ created: '已创建', pending: '等待开始', init: '已创建', initialized: '已创建', uploaded: '材料已上传', ontology_generated: '本体已生成', graph_building: '构建图谱中', graph_completed: '图谱已就绪', preparing: '准备中', ready: '已就绪', starting: '推演中', running: '推演中', paused: '推演中', stopping: '正在整理图谱', completed: '已完成', stopped: '已停止', failed: '需要处理', error: '需要处理', reporting: '生成报告中', report_completed: '报告已生成' })[value] || value || '已保存' }
 
 onMounted(async () => { await refreshAll(); if (!disposed) pollTimer = window.setTimeout(poll, 5000) })
 onBeforeUnmount(() => { disposed = true; lifetime.abort(); window.clearTimeout(pollTimer); window.clearTimeout(noticeTimer); modelForm.key = ''; zepForm.key = '' })

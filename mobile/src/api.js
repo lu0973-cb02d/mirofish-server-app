@@ -2,9 +2,10 @@
 import { Preferences } from '@capacitor/preferences'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { endpoint } from './pair.js'
-export const alerts = Capacitor.getPlatform() === 'android' ? registerPlugin('RunAlerts') : null
 import { reactive } from 'vue'
 import { clearCache } from './cache.js'
+
+export const alerts = Capacitor.getPlatform() === 'android' ? registerPlugin('RunAlerts') : null
 
 export const session = reactive({ server: '', token: '', ready: false })
 
@@ -30,7 +31,7 @@ async function saveSession() {
 }
 
 export class ApiError extends Error {
-  constructor(message, status = 0, code = '') { super(message); this.status = status; this.code = code }
+  constructor(message, status = 0, code = '', data = null) { super(message); this.status = status; this.code = code; this.data = data }
 }
 
 let onAuthLost = () => {}
@@ -57,10 +58,12 @@ export async function request(path, { method = 'GET', body, form, params, timeou
   let data = null
   try { data = await res.json() } catch { /* 非 JSON */ }
   if (res.status === 401 && data?.code === 'auth' && path !== '/studio-api/auth/login') {
-    session.token = ''; clearCache(); await saveSession(); onAuthLost()
+    session.token = ''; clearCache(true); await saveSession(); onAuthLost()
   }
   if (!res.ok || data?.success === false) {
-    throw new ApiError(data?.error || data?.message || `请求失败（HTTP ${res.status}）`, res.status, data?.code || '')
+    const error = new ApiError(data?.error || data?.message || `请求失败（HTTP ${res.status}）`, res.status, data?.code || '', data?.data)
+    error.pending = data?.pending === true   // 请求已接受，事情还在做，不算失败
+    throw error
   }
   return data && 'data' in data ? data.data : data
 }
@@ -74,7 +77,7 @@ export async function login(server, password) {
   session.token = ''
   const data = await request('/studio-api/auth/login', { method: 'POST', body: { password, device: 'Android' }, timeout: 20000 })
   session.token = data.session
-  clearCache()
+  clearCache(true)
   await saveSession()
 }
 
@@ -84,6 +87,17 @@ export async function logout() {
   session.token = ''
   clearCache()
   await saveSession()
+}
+
+export const alertsEnabled = async () => (await Preferences.get({ key: 'alerts' })).value !== 'off'
+export async function setAlertsEnabled(on) {
+  await Preferences.set({ key: 'alerts', value: on ? 'on' : 'off' })
+  if (!on) await alerts?.cancel()
+}
+// 后台盯着这个项目，有进展时发通知。没开提醒或没给权限时什么也不做
+export async function watchProject(id, autoReport = false) {
+  if (!alerts || !(await alertsEnabled())) return false
+  try { await alerts.watch({ id, autoReport }); return true } catch { return false }
 }
 
 // 轮询助手：直到 check 返回真或出错；返回停止函数

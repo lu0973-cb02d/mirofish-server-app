@@ -6,14 +6,35 @@ LLM客户端封装
 import json
 import logging
 import re
-from typing import Optional, Dict, Any, List
+import time
+from typing import Optional, Dict, Any, Callable, List, TypeVar
 from openai import OpenAI
 
 from ..config import Config
 from .openai_chat_compat import create_chat_completion, extract_chat_completion_text
+from .simulation_scripts import failure_text
+
+T = TypeVar("T")
 
 
 logger = logging.getLogger(__name__)
+
+# A rate limit counted per minute outlasts the short retries inside the SDK.
+RETRY_WAITS = (5, 20)
+
+
+def with_patience(call: Callable[[], T]) -> T:
+    """Run ``call``, and again after each wait as long as waiting is what the error asks for."""
+    for wait in RETRY_WAITS:
+        try:
+            return call()
+        except Exception as error:
+            failure = failure_text.classify(error)
+            if not failure.retryable:
+                raise
+            logger.warning("LLM call failed (%s); trying again in %s s", failure.kind, wait)
+            time.sleep(wait)
+    return call()
 
 
 class LLMResponseError(ValueError):
@@ -167,6 +188,7 @@ class LLMClient:
         temperature: float = 0.3,
         max_tokens: Optional[int] = 4096,
         max_attempts: int = 1,
+        accept_cut_off_text: bool = False,
     ) -> Dict[str, Any]:
         """
         发送聊天请求并返回JSON
@@ -176,6 +198,7 @@ class LLMClient:
             temperature: 温度参数
             max_tokens: 最大token数
             max_attempts: 内容生成尝试次数（不含一次明确的JSON模式能力降级）
+            accept_cut_off_text: 最后一个字段是长文本时，写到输出上限被截断也收下
             
         Returns:
             解析后的JSON对象
@@ -214,7 +237,7 @@ class LLMClient:
                 break
 
             try:
-                return self._parse_json_response(response)
+                return self._parse_json_response(response, accept_cut_off_text)
             except LLMResponseError as error:
                 last_error = error
                 if attempt >= max_attempts:
@@ -237,25 +260,28 @@ class LLMClient:
         raise LLMResponseError("LLM did not produce a JSON response")
 
     @staticmethod
-    def _parse_json_response(response: Any) -> Dict[str, Any]:
+    def _parse_json_response(response: Any, accept_cut_off_text: bool = False) -> Dict[str, Any]:
         choices = getattr(response, "choices", None) or []
         if not choices:
             raise LLMResponseError("LLM returned no choices")
 
         choice = choices[0]
         finish_reason = getattr(choice, "finish_reason", None)
-        if finish_reason == "length":
+        cut_off = finish_reason == "length"
+        if cut_off and not accept_cut_off_text:
             raise LLMResponseError(
                 "LLM JSON output was truncated at the token limit",
                 finish_reason=finish_reason,
             )
-        if finish_reason not in {None, "stop"}:
+        if finish_reason not in {None, "stop", "length"}:
             raise LLMResponseError(
                 f"LLM JSON generation stopped unexpectedly ({finish_reason})",
                 finish_reason=finish_reason,
             )
 
         content = _clean_chat_text(extract_chat_completion_text(response))
+        if cut_off and content:
+            content = content.rstrip("\\") + '"}'  # ends in the middle of the last string
         if not content:
             raise LLMResponseError(
                 "LLM returned empty JSON content",
@@ -263,13 +289,14 @@ class LLMClient:
             )
 
         try:
-            value = json.loads(content)
+            # Smaller models leave raw line breaks inside long strings. Those are harmless.
+            value = json.loads(content, strict=False)
         except json.JSONDecodeError as strict_error:
             # Some compatible providers append a short explanation after an
             # otherwise complete JSON object. Accept only an object decoded
             # from the beginning; never repair or invent truncated JSON.
             try:
-                value, end = json.JSONDecoder().raw_decode(content)
+                value, end = json.JSONDecoder(strict=False).raw_decode(content)
             except json.JSONDecodeError:
                 raise LLMResponseError(
                     "LLM returned invalid JSON "

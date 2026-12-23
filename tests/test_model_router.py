@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 
 import httpx
 import pytest
@@ -334,6 +335,22 @@ def test_identity_is_reused_across_restarts(tmp_path, store, pair):
         assert second.token == token and second.port == port
     finally:
         second.stop()
+
+
+def test_a_taken_port_is_replaced_instead_of_ending_the_studio(tmp_path):
+    state_file = tmp_path / "router.json"
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        taken = other.getsockname()[1]
+        state_file.write_text(json.dumps({"token": "t" * 40, "port": taken}), encoding="utf-8")
+        router = ModelRouter(state_file=state_file)
+        router.start()
+        try:
+            assert router.port != taken and router.token == "t" * 40
+            assert json.loads(state_file.read_text(encoding="utf-8"))["port"] == router.port
+        finally:
+            router.stop()
 
 
 def test_changed_source_starts_with_a_clean_record_but_unchanged_keeps_its_pause(store, pair):

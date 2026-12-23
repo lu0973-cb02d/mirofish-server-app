@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('mirofishDesktop', Object.freeze({
-  version: '1.1.0',
+  version: '2.1.0',
   getStatus: () => ipcRenderer.invoke('desktop:get-status'),
   chooseRoot: () => ipcRenderer.invoke('desktop:choose-root'),
   setRoot: (root) => ipcRenderer.invoke('desktop:set-root', root),

@@ -57,12 +57,12 @@ def test_normalized_profile_serializes_to_twitter_and_reddit(tmp_path):
         mbti={"text": "ENFP"},
         interested_topics=["AI", ["政策"]],
     )
-    generator = object.__new__(OasisProfileGenerator)
     twitter_path = tmp_path / "twitter_profiles.csv"
     reddit_path = tmp_path / "reddit_profiles.json"
 
-    generator._save_twitter_csv([profile], str(twitter_path))
-    generator._save_reddit_json([profile], str(reddit_path))
+    generator = object.__new__(OasisProfileGenerator)
+    generator.save_profiles([profile], str(twitter_path), "twitter")
+    generator.save_profiles([profile], str(reddit_path), "reddit")
 
     with twitter_path.open(encoding="utf-8") as handle:
         twitter = next(csv.DictReader(handle))

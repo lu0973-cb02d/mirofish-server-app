@@ -66,11 +66,11 @@ onUnmounted(() => {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* Light theme (default - for white header backgrounds) */
+/* 顶栏深浅都有，颜色跟着顶栏的文字走 */
 .switcher-trigger {
   background: transparent;
-  color: #333;
-  border: 1px solid #CCC;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
   padding: 4px 12px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.8rem;
@@ -82,7 +82,7 @@ onUnmounted(() => {
 }
 
 .switcher-trigger:hover {
-  border-color: #999;
+  border-color: currentColor;
 }
 
 .caret {

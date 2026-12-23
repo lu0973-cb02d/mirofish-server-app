@@ -240,6 +240,22 @@ def normalize_base_url(value: Any) -> str:
         raise ConfigError("请填写 http:// 或 https:// 开头的接口地址，不要包含账户、密码、查询参数或片段。") from None
 
 
+def runs_here(base_url: str) -> bool:
+    """A model server on this very machine. It usually takes no key."""
+    return urlsplit(base_url).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+def require_new_key_for_new_endpoint(saved_url: Any, new_url: Any) -> None:
+    """A saved key only ever goes to the scheme, host and port it was saved for."""
+    def endpoint(value):
+        parsed = urlsplit(normalize_base_url(value))
+        port = parsed.port if parsed.port is not None else {"http": 80, "https": 443}[parsed.scheme]
+        return parsed.scheme, parsed.hostname.lower(), port
+
+    if endpoint(saved_url) != endpoint(new_url):
+        raise ConfigError("接口地址换了主机，请重新填写 API Key。已保存的密钥只会发给原来的地址。")
+
+
 def _key_hint(key: str) -> str:
     # Short test/local tokens must not be disclosed in their entirety.
     return "••••" + (key[-4:] if len(key) > 4 else "") if key else ""
@@ -609,7 +625,8 @@ class ConfigStore:
     @staticmethod
     def _find(data: dict, kind: str, identifier: Any) -> dict:
         if not isinstance(identifier, str) or not identifier:
-            raise ConfigError("请先选择一组配置。")
+            what = "模型" if kind == "models" else " Zep 连接"
+            raise ConfigError(f"请先把一个{what}设为当前。" if data[kind] else f"请先添加一个{what}。")
         item = next((item for item in data[kind] if item["id"] == identifier), None)
         if item is None:
             raise ConfigError("所选配置不存在，可能已被删除，请刷新后重试。")
@@ -639,6 +656,8 @@ class ConfigStore:
         key = _text(payload.get("key", ""), "API Key", maximum=16384)
         if clear_key and key:
             raise ConfigError("不能同时填写新密钥和清除密钥。")
+        if kind == "models" and previous.get("key_enc") and not key and not clear_key:
+            require_new_key_for_new_endpoint(previous["base_url"], result["base_url"])
         if clear_key:
             result.update(key_enc="", key_hint="")
         elif key:
@@ -721,20 +740,38 @@ class ConfigStore:
         result.update(key_enc=keys[0]["key_enc"] if keys else "", key_hint=keys[0]["key_hint"] if keys else "")
         return result
 
+    @staticmethod
+    def _ready(item: dict | None, kind: str) -> bool:
+        """Switched on, complete, and with what it takes to sign in."""
+        if not item or not item["enabled"]:
+            return False
+        if kind == "zep":
+            return bool(item["key_enc"])
+        if item.get("provider") == "vertex":
+            return bool(item["model"]) and any(key["enabled"] for key in item["keys"])
+        return bool(item["model"] and (item["key_enc"] or runs_here(item["base_url"])))
+
     def _save_item(self, payload: Any, kind: str) -> dict:
         if not isinstance(payload, dict):
             raise ConfigError("配置内容格式不正确。")
         with self._locked():
             data = self._load()
             existing = self._find(data, kind, payload["id"]) if payload.get("id") else None
+            was_ready = self._ready(existing, kind)
             item = self._prepare(payload, kind, existing)
             if existing is not None:
                 data[kind][data[kind].index(existing)] = item
             else:
                 data[kind].append(item)
+            # With nothing selected, what has just become usable is put to use. Otherwise the user selects.
+            now_ready = self._ready(item, kind) and not was_ready
             if kind == "models":
-                # A new model only joins an order when the user puts it there.
                 self._sync_active(data)
+                if now_ready and not data["routing"]["default"]:
+                    data["routing"]["default"] = [{"source": item["id"], "model": ""}]
+                    self._sync_active(data)
+            elif now_ready and not data["active_zep_id"]:
+                data["active_zep_id"] = item["id"]
             # Disabling an active Zep profile must never silently select another key.
             elif not item["enabled"] and data["active_zep_id"] == item["id"]:
                 data["active_zep_id"] = ""

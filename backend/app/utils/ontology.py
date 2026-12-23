@@ -1,5 +1,6 @@
 """Helpers for validating LLM-generated ontology structures."""
 
+import re
 from typing import Any, Dict, List, Optional
 
 
@@ -21,6 +22,42 @@ _FALLBACK_ATTRIBUTE = {
     "type": "text",
     "description": "Additional details about this ontology type.",
 }
+
+_KINDS = {
+    "person": "person", "individual": "person", "个人": "person",
+    "organization": "organization", "organisation": "organization", "institution": "organization",
+    "group": "organization", "机构": "organization", "组织": "organization",
+}
+
+# The last word of an English type name says what it is: a GovernmentAgency is an agency,
+# a GovernmentOfficial and a SchoolTeacher are people.
+_ORGANIZATION_WORDS = frozenset("""
+    agency alliance army association authority bank board brand bureau center centre chamber channel church club
+    coalition college commission committee community company congress consortium cooperative corporation council
+    court department enterprise factory federation firm forum foundation fund government group hospital institute
+    institution laboratory league manufacturer media ministry network newspaper ngo office operator organisation
+    organization outlet parliament party platform press publisher regulator retailer school society startup station
+    store studio supplier team union university vendor website
+""".split())
+
+
+def entity_kind(type_name: str, kind: Any = None) -> str:
+    """``person`` or ``organization``: whose voice an entity of this type speaks with.
+
+    The ontology says so itself. Projects from before it did are judged by the name of the type.
+    """
+    if type_name in ("Person", "Organization"):
+        return type_name.lower()
+    declared = _KINDS.get(kind.strip().lower()) if isinstance(kind, str) else None
+    if declared:
+        return declared
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", type_name)
+    return "organization" if words and words[-1].lower() in _ORGANIZATION_WORDS else "person"
+
+
+def entity_kinds(ontology: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    return {item["name"]: entity_kind(item["name"], item.get("kind"))
+            for item in (ontology or {}).get("entity_types") or [] if item.get("name")}
 
 
 def normalize_ontology_attribute(attribute: Any) -> Optional[Dict[str, Any]]:

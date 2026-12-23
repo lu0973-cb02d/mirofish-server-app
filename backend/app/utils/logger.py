@@ -4,6 +4,7 @@
 """
 
 import os
+import re
 import sys
 import logging
 from pathlib import Path
@@ -29,6 +30,20 @@ LOG_DIR = os.path.join(
     os.environ.get('MIROFISH_DATA_ROOT', os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
     'logs'
 )
+# 每天一个日志文件，只留最近这么多天的
+LOG_DAYS = 14
+
+
+def _remove_old_logs() -> None:
+    """删掉旧日志。文件名是日期，轮转出来的在后面加 .1、.2。"""
+    dated = [name for name in os.listdir(LOG_DIR) if re.match(r'\d{4}-\d{2}-\d{2}\.log', name)]
+    expired = sorted({name[:10] for name in dated})[:-LOG_DAYS]
+    for name in dated:
+        if name[:10] in expired:
+            try:
+                os.remove(os.path.join(LOG_DIR, name))
+            except OSError:
+                pass  # Windows 上可能还被占用，下次启动再删
 
 
 def setup_logger(name: str = 'mirofish', level: int = logging.DEBUG) -> logging.Logger:
@@ -76,6 +91,7 @@ def setup_logger(name: str = 'mirofish', level: int = logging.DEBUG) -> logging.
     )
     
     # 1. 文件处理器 - 详细日志（按日期命名，带轮转）
+    _remove_old_logs()
     log_filename = datetime.now().strftime('%Y-%m-%d') + '.log'
     file_handler = RotatingFileHandler(
         os.path.join(LOG_DIR, log_filename),

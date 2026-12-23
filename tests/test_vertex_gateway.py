@@ -653,6 +653,8 @@ def api(env, path, method="GET", body=None):
 
 
 def test_server_vertex_save_discover_test_and_status(app_client, monkeypatch):
+    app_client.store.save_model({"name": "first", "base_url": "https://example.invalid/v1", "model": "m",
+                                 "key": "first-fixture-key"})
     saved = api(app_client, "/studio-api/models", "POST", vertex_payload()).get_json()["data"]
     assert saved["provider"] == "vertex" and len(saved["keys"]) == 2
     assert app_client.engine.synced >= 1
@@ -673,7 +675,7 @@ def test_server_vertex_save_discover_test_and_status(app_client, monkeypatch):
     assert [r["ok"] for r in tested["results"]] == [True, True, False]
     assert tested["results"][2]["id"].startswith("draft_") and tested["results"][2]["key_hint"] == "••••3333"
     assert KEY_C not in json.dumps(tested)  # unsaved key is never persisted either
-    assert len(app_client.store.public()["models"][0]["keys"]) == 2
+    assert len(app_client.store.public()["models"][1]["keys"]) == 2
     only = api(app_client, "/studio-api/models/test", "POST",
                {"id": saved["id"], "key_ids": [saved["keys"][1]["id"]]}).get_json()["data"]
     assert [r["id"] for r in only["results"]] == [saved["keys"][1]["id"]]

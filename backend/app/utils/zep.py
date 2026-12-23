@@ -123,6 +123,21 @@ def is_retryable_zep_error(error: BaseException) -> bool:
     return False
 
 
+def zep_failure(error: BaseException | None) -> str:
+    """What went wrong at Zep, in a few words for the user. Empty when it is not clear."""
+
+    status = getattr(error, "status_code", None)
+    if status == 429:
+        return "Zep 限流或额度用完了"
+    if status in (401, 403):
+        return "Zep 密钥失效或没有权限"
+    if status == 404:
+        return "Zep 上找不到这个图谱"
+    if isinstance(error, (httpx.TransportError, OSError)):
+        return "连不上 Zep"
+    return ""
+
+
 def _retry_after_seconds(error: BaseException) -> float | None:
     if not isinstance(error, ZepApiError) or not error.headers:
         return None
