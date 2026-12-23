@@ -251,6 +251,9 @@ def pipeline(tmp_path, monkeypatch, fake_llm, fake_zep):
     monkeypatch.setattr(ReportManager, "REPORTS_DIR", str(uploads / "reports"))
     # OASIS cannot run in CI; the stub honours the same process contract.
     monkeypatch.setattr(SimulationRunner, "SCRIPTS_DIR", str(Path(__file__).parent / "stub_scripts"))
+    # Or only the first test would be cleaned up after.
+    monkeypatch.setattr(SimulationRunner, "_cleanup_done", False)
+    monkeypatch.setattr(SimulationRunner, "POLL_SECONDS", 0.05)
     monkeypatch.setattr(TaskManager, "_instance", None)
     monkeypatch.setattr(Config, "LLM_API_KEY", "test-key-not-a-secret")
     monkeypatch.setattr(Config, "LLM_BASE_URL", fake_llm.base_url)

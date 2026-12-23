@@ -19,7 +19,6 @@ def finished(status):
 @pytest.fixture
 def ready(pipeline, monkeypatch):
     monkeypatch.setenv("STUB_ROUND_DELAY", "0.01")
-    monkeypatch.setattr(SimulationRunner, "POLL_SECONDS", 0.05)
     for name in ("SEND_INTERVAL", "LOOKUP_DELAY"):
         monkeypatch.setattr(ZepGraphMemoryUpdater, name, 0)
     return pipeline.prepared_simulation()
