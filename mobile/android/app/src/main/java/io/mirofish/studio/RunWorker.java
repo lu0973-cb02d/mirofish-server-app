@@ -1,6 +1,7 @@
 package io.mirofish.studio;
 
 import android.app.*;
+import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,15 +20,29 @@ import org.json.JSONObject;
 
 /** 每次只查一遍，然后排下一次：间隔固定，不用 WorkManager 的指数退避。 */
 public class RunWorker extends Worker {
-    static final long INTERVAL_MINUTES = 2;
     static final long MAX_WATCH_MS = TimeUnit.HOURS.toMillis(48);
 
     public RunWorker(Context context, WorkerParameters params) { super(context, params); }
 
+    /**
+     * 一段时间没打开 App，系统就会限制它在后台能跑几次（安卓 16：4 小时 10 次，再久没打开是 12 小时 8 次、一天 3 次）。
+     * 照着上限均匀排开，免得头二十分钟就用完，后面几小时都查不了。
+     */
+    static long minutes(int bucket) {
+        if (bucket <= UsageStatsManager.STANDBY_BUCKET_ACTIVE) return 2;
+        if (bucket <= UsageStatsManager.STANDBY_BUCKET_WORKING_SET) return 25;
+        if (bucket <= UsageStatsManager.STANDBY_BUCKET_FREQUENT) return 95;
+        return 490;
+    }
+
+    private static int bucket(Context context) {
+        return Build.VERSION.SDK_INT < 28 ? 0 : context.getSystemService(UsageStatsManager.class).getAppStandbyBucket();
+    }
+
     static void enqueue(Context context, Data data, ExistingWorkPolicy policy) {
         OneTimeWorkRequest job = new OneTimeWorkRequest.Builder(RunWorker.class)
             .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInitialDelay(INTERVAL_MINUTES, TimeUnit.MINUTES)
+            .setInitialDelay(minutes(bucket(context)), TimeUnit.MINUTES)
             .setInputData(data).addTag("runs").build();
         WorkManager.getInstance(context).enqueueUniqueWork(data.getString("server") + "/" + data.getString("id"), policy, job);
     }
