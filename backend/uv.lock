@@ -987,7 +987,7 @@ wheels = [
 
 [[package]]
 name = "mirofish-backend"
-version = "1.1.0"
+version = "2.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "camel-ai" },

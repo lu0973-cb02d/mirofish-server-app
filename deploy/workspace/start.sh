@@ -16,7 +16,7 @@ fi
 if [[ $skip_model == 0 ]]; then
   echo "下载推荐模型（约 1.1 GB，已下载过会很快结束）…"
   if ! "${compose[@]}" run --rm --no-deps --entrypoint /app/backend/.venv/bin/python studio backend/scripts/recsys_model.py --download; then
-    echo "推荐模型没有下载成功，推演会改用不需要下载的推荐方式。可以先执行 export HF_ENDPOINT=<镜像地址>，再重新运行本脚本。" >&2
+    echo "推荐模型没有下载成功，信息流平台会改用随机推荐。可以先执行 export HF_ENDPOINT=<镜像地址>，再重新运行本脚本。" >&2
   fi
 fi
 "${compose[@]}" up -d --wait --force-recreate

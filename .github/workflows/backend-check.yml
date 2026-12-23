@@ -39,14 +39,15 @@ jobs:
       - name: Audit release contents
         run: python scripts/audit-release.py
 
-      - name: Build frontend
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install and build frontend
+      - name: Test and build frontend
         run: |
           npm ci --prefix frontend
+          node --test frontend/tests/*.mjs
           npm --prefix frontend run build
 
       - name: Verify workspace and mobile UI

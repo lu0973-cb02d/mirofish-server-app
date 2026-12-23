@@ -4,14 +4,16 @@
 
 ## 首次安装
 
-从仓库根目录运行，按终端提示设置密码。首次下载 Python 依赖需要较多磁盘空间和网络流量。
+从仓库根目录运行，按终端提示设置密码。首次会下载 Python 依赖和约 1.1 GB 的推荐模型。
 
 ~~~sh
 bash deploy/workspace/start.sh alice alice.example.org 18101
 bash deploy/workspace/start.sh bob bob.example.org 18102
 ~~~
 
-将已有 HTTPS 代理指向对应的回环端口并保留 Host。以 Caddy 为例，域名应事先解析到主机。
+服务器连不上 Hugging Face 时，先执行 `export HF_ENDPOINT=<镜像地址>` 再运行，或在命令最后加 `--skip-model` 跳过下载。没有推荐模型也能推演，只是信息流平台会改用随机推荐。
+
+将已有 HTTPS 代理指向对应的回环端口，保留 Host，并发送 `X-Forwarded-For`。密码连错 5 次会按来源地址锁 15 分钟；没有 `X-Forwarded-For` 时所有人算同一个来源，会一起被锁。Caddy 默认就会发送。以 Caddy 为例，域名应事先解析到主机。
 
 ~~~caddy
 alice.example.org {
@@ -24,7 +26,7 @@ bob.example.org {
 
 访问 https://alice.example.org/studio-health 检查服务。浏览器打开域名首页登录，进入“设置”管理模型、Zep 和引擎。点击“显示连接二维码”，在新版 Android 登录页拍照或选择图片。二维码只包含 HTTPS 地址，核对域名后另行输入密码。手机和浏览器同用一个工作区。
 
-在手机推演进行中点击“推演结束时通知我”，允许通知。Android WorkManager 联网后轮询，结束、失败或停止时提醒。系统省电、强行停止、登录过期或超过 150 次重试可能延迟或中止提醒。退出账号会取消提醒。
+在手机 App 的“设置”里打开“推演提醒”，允许通知。App 在后台约每 2 分钟查一次，最多盯 48 小时，在准备好、推演结束、报告写好或出错时提醒。系统省电、强行停止 App 或登录过期时，提醒可能延迟或收不到。退出账号会取消提醒。
 
 ## 用量与更新
 
@@ -40,4 +42,6 @@ docker compose -p mf-alice up -d --build --force-recreate --wait
 docker compose -p mf-alice ps
 ~~~
 
-重新执行 start.sh 会重置密码并撤销旧登录。升级前停止推演，停止实例后备份整个 mf-alice_state 卷，包含 data 和 vault，两者需一同恢复并限制访问。不要使用 down -v 删除持久卷。原有 systemd 部署继续可用，数据不会自动迁移到容器。
+更新前请先在 App 里确认没有任务在跑：重建容器会中断它们。推演会先保存已有记录再停下，最多等 3 分钟，之后可以直接写报告或重新推演；还开着的采访环境会关闭。
+
+重新执行 start.sh 会重置密码并撤销旧登录。升级前停止实例，备份整个 mf-alice_state 卷，包含 data 和 vault，两者需一同恢复并限制访问。不要使用 down -v 删除持久卷。原有 systemd 部署继续可用，数据不会自动迁移到容器。

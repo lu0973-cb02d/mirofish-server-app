@@ -402,7 +402,7 @@ download_model() {
   say "下载推荐模型（约 1.1 GB，已下载过会很快结束）"
   (cd "$APP" && runuser -u mirofish -- env "${vars[@]}" \
     "$APP/backend/.venv/bin/python" backend/scripts/recsys_model.py --download) ||
-    warn "推荐模型没有下载成功，推演会改用不需要下载的推荐方式。可以在 /etc/mirofish/studio.env 里设置 HF_ENDPOINT 后重新运行。"
+    warn "推荐模型没有下载成功，信息流平台会改用随机推荐。可以在 /etc/mirofish/studio.env 里设置 HF_ENDPOINT 后重新运行。"
 }
 
 main() {
