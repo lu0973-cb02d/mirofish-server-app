@@ -27,6 +27,9 @@ from ..utils.zep import (
     is_retryable_zep_error,
 )
 from ..utils.locale import t
+from ..utils.logger import get_logger
+
+logger = get_logger('mirofish.graph_builder')
 
 
 @dataclass
@@ -530,11 +533,10 @@ class GraphBuilderService:
                 item for item in items
                 if getattr(item, "status", None) not in {"succeeded", "skipped"}
             ]
-            first_error = getattr(failed_items[0], "error", None) if failed_items else None
-            raise Explained(
-                f"Zep 没有处理完这批资料（结果是 {status}，有 {len(failed_items)} 段没成功）。"
-                f"请重试；反复出现时检查 Zep 的额度。{first_error or ''}"
-            )
+            logger.error("Zep batch %s ended as %s: %s", submission.batch_id, status,
+                         [getattr(item, "error", None) for item in failed_items[:3]])
+            raise Explained(f"Zep 没有处理完这批资料，有 {len(failed_items)} 段没成功。"
+                            "请重试；反复出现时检查 Zep 的额度。")
         if len(items) != submission.item_count:
             raise RuntimeError(
                 f"Zep batch {submission.batch_id} contains {len(items)} items, "

@@ -327,6 +327,35 @@ def test_runs_from_older_versions_are_recognised_by_their_label(run):
     assert run.graph.deleted == ["old"]
 
 
+def test_old_actions_that_could_not_be_looked_up_are_not_forgotten(run):
+    label = {"source": "mirofish_simulation", "simulation_id": "sim-1"}
+    run.graph.episodes = [SimpleNamespace(uuid_="old", content="旧动作", metadata=label)]
+    run.graph.lookup_fails = ApiError(status_code=403, body="")
+    second = run.updater(clean_up=True)
+    second.start()
+    run.act(second, *range(5))
+    assert "没有清干净" in _finish(second).notice()
+
+    run.graph.lookup_fails = None
+    retry = run.updater(resume=True)
+    retry.start()
+    # Now that this run has written too, nobody can tell the two apart by their label.
+    assert _finish(retry).stale and run.graph.deleted == []
+
+    third = run.updater(clean_up=True, replaces=run.writes())
+    third.start()
+    assert not _finish(third).stale and sorted(run.graph.deleted) == ["e1", "old"]
+
+
+def test_a_full_disk_is_not_blamed_on_zep(run, monkeypatch):
+    updater = run.updater()
+    updater.start()
+    monkeypatch.setattr(GraphWrites, "save", lambda self: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    run.act(updater, *range(5))
+    result = _finish(updater)
+    assert result.missing == 5 and "磁盘空间" in result.notice() and "Zep" not in result.notice()
+
+
 def test_waiting_for_zep_to_digest_has_an_end_and_says_so(run, monkeypatch):
     monkeypatch.setattr(module, "ZEP_INGESTION_WAIT_TIMEOUT_SECONDS", 0)
     run.graph.digested = False

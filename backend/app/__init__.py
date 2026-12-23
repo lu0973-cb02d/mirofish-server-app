@@ -49,14 +49,15 @@ def create_app(config_class=Config):
         CORS(app, resources={r"/api/*": {"origins": ["http://127.0.0.1:3000", "http://localhost:3000"]}})
     
     # 注册模拟进程清理函数（确保服务器关闭时终止所有模拟进程）
-    from .services import preparation
+    from .services import graph_jobs, preparation
     from .services.report_agent import ReportManager
     from .services.simulation_runner import SimulationRunner
     SimulationRunner.register_cleanup()
     if should_log_startup:
         logger.info("已注册模拟进程清理函数")
-    # 上次没来得及收尾的推演、采访环境和报告，状态可能还写着"进行中"
-    recovered = (preparation.recover_after_restart() + SimulationRunner.recover_after_restart()
+    # 上次没来得及收尾的图谱、推演、采访环境和报告，状态可能还写着"进行中"
+    recovered = (graph_jobs.recover_after_restart() + preparation.recover_after_restart()
+                 + SimulationRunner.recover_after_restart()
                  + ReportManager.fail_interrupted())
     if recovered:
         logger.info(f"已收拾上次中断的任务: {recovered}")

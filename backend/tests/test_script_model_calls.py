@@ -103,12 +103,13 @@ def test_one_answer_resets_the_count():
         assert watch.calls.verdict() is None
 
 
-def test_bad_requests_get_more_patience_once_the_model_has_answered():
+@pytest.mark.parametrize("failure", [error(400), KeyError("a_tool_the_model_made_up")], ids=["refused", "unusable"])
+def test_bad_requests_get_more_patience_once_the_model_has_answered(failure):
     watch = Watch()
     watch.perform("ok")
     watch.calls.verdict()
     for count in range(1, GIVE_UP_AFTER_PER_REQUEST + 1):
-        watch.perform(error(400))
+        watch.perform(failure)
         assert (watch.calls.verdict() is not None) == (count == GIVE_UP_AFTER_PER_REQUEST)
 
 
@@ -127,3 +128,19 @@ def test_budget_is_shared_and_never_exceeded():
     assert budget.used == 10
     for unlimited in (None, 0, -1):
         assert CallBudget(unlimited).take(10**9)
+
+
+def test_an_answer_that_cannot_be_used_is_not_reported_as_a_crash():
+    """What camel raises for a tool the model made up, broken arguments, or an HTML page as the answer."""
+    calls = ModelCalls(lambda text: None, delays=())
+
+    async def made_up_tool():
+        return KeyError("like")
+
+    async def one_round():
+        await asyncio.gather(*(calls.perform(made_up_tool) for _ in range(3)))
+
+    asyncio.run(one_round())
+    failure = calls.verdict()
+    assert "意外退出" not in failure.summary and "无法使用" in failure.summary
+    assert calls.last_detail == "'like'"

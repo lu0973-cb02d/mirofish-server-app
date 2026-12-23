@@ -6,7 +6,7 @@ so what is checked here stays true until the change is made.
 
 import threading
 from contextlib import nullcontext
-from typing import Any, ContextManager, Dict, Optional
+from typing import Any, ContextManager, Dict, List, Optional
 
 from zep_cloud import NotFoundError
 from zep_cloud.core.api_error import ApiError as ZepApiError
@@ -131,6 +131,16 @@ def delete_project(project_id: str) -> Dict[str, Any]:
             ProjectManager.delete_project(project_id)
     logger.info("项目已删除: %s, %s 场推演, %s 份报告", project_id, len(simulations), len(reports))
     return {**result, "deleted_simulations": len(simulations), "deleted_reports": len(reports)}
+
+
+def recover_after_restart() -> List[str]:
+    """Called when the engine starts: whatever worked on these projects is gone."""
+    cut_off = {ProjectStatus.GRAPH_BUILDING: "图谱构建被中断了。点重试会接着做。",
+               ProjectStatus.CREATED: "分析材料时被中断了，请重新新建一次。"}
+    projects = [project for project in ProjectManager.list_projects(limit=None) if project.status in cut_off]
+    for project in projects:
+        ProjectManager.update_project(project.project_id, status=ProjectStatus.FAILED, error=cut_off[project.status])
+    return [project.project_id for project in projects]
 
 
 # ---- building ------------------------------------------------------------

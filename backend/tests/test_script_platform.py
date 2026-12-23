@@ -235,3 +235,24 @@ def test_a_broken_link_into_blobs_does_not_count(tmp_path, monkeypatch):
     (revision / "tokenizer.json").write_text("{}")
     (revision / "model.safetensors").symlink_to(tmp_path / "blobs" / "missing")
     assert recsys_model.local_copy() is None
+
+
+def test_a_finished_run_no_longer_says_it_is_about_to_retry(platform_run, tmp_path, monkeypatch):
+    original = platform_run.ModelCalls
+    monkeypatch.setattr(platform_run, "ModelCalls", lambda notify: original(notify, delays=(0.001,)))
+    _, end, notices, _ = run_platform(platform_run, tmp_path, lambda agent: Exception("Error code: 429 - slow down"))
+    assert end["outcome"] == "failed" and notices["model"] == ""
+
+
+def test_stopping_during_a_wait_takes_the_retry_notice_back(platform_run, tmp_path, monkeypatch):
+    stop = asyncio.Event()
+
+    async def wait(seconds):
+        stop.set()
+        await asyncio.sleep(30)
+
+    original = platform_run.ModelCalls
+    monkeypatch.setattr(platform_run, "ModelCalls", lambda notify: original(notify, sleep=wait))
+    _, end, notices, _ = run_platform(platform_run, tmp_path, lambda agent: Exception("Error code: 429 - slow down"),
+                                      stop=stop)
+    assert end["outcome"] != "completed" and notices["model"] == ""

@@ -3,6 +3,7 @@ Zep图谱记忆更新服务
 将模拟中的Agent活动动态更新到Zep图谱中
 """
 
+import errno
 import itertools
 import json
 import os
@@ -238,7 +239,8 @@ def action_log(directory: str, platform: str) -> str:
 def logged_activities(directory: str, platform: str) -> Iterator[AgentActivity]:
     """Every action of a run that belongs in the graph, in the order it was logged."""
     try:
-        log = open(action_log(directory, platform), encoding="utf-8")
+        # errors="replace": a killed process can leave the last line cut inside a character
+        log = open(action_log(directory, platform), encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return
     with log:
@@ -267,6 +269,7 @@ class GraphWrites:
         self.handled: Dict[str, int] = {}    # per platform: how many logged activities are dealt with
         self.missing: List[Dict[str, Any]] = []  # batches among those that did not make it
         self.stale: List[str] = []           # what the previous run added and still has to go
+        self.search_stale = False            # that run kept no list, and Zep has not said yet what is there
 
     @classmethod
     def load(cls, directory: str) -> Optional["GraphWrites"]:
@@ -276,6 +279,7 @@ class GraphWrites:
             writes = cls(directory, data["graph_id"])
             for name in ("episodes", "handled", "missing", "stale"):
                 setattr(writes, name, data[name])
+            writes.search_stale = data.get("search_stale", False)
             return writes
         except FileNotFoundError:
             return None
@@ -285,7 +289,7 @@ class GraphWrites:
 
     def save(self) -> None:
         write_json_atomic(self.path, {name: getattr(self, name) for name in
-                                      ("graph_id", "episodes", "handled", "missing", "stale")})
+                                      ("graph_id", "episodes", "handled", "missing", "stale", "search_stale")})
 
 
 def count_missing(directory: str) -> int:
@@ -330,7 +334,11 @@ def _refused(error: BaseException) -> bool:
 
 
 def _explain(error: Optional[BaseException]) -> str:
-    return zep_failure(error) or ("Zep 没有确认收到" if error is not None else "")
+    if error is None:
+        return ""
+    if getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+        return "磁盘空间不够了"
+    return zep_failure(error) or "Zep 没有确认收到"
 
 
 class _OutOfTime(Exception):
@@ -368,11 +376,12 @@ class ZepGraphMemoryUpdater:
         self.client = get_zep_client()
         self.writes = (GraphWrites.load(directory) if resume else None) or GraphWrites(directory, graph_id)
         self._resume = resume
-        self._search_stale = False
         if clean_up:
-            if replaces is not None and replaces.graph_id == graph_id:
+            if replaces is None:
+                self.writes.search_stale = True
+            elif replaces.graph_id == graph_id:
                 self.writes.stale = replaces.stale + replaces.episodes
-            self._search_stale = replaces is None
+                self.writes.search_stale = replaces.search_stale
         self._waiting: Dict[str, List[AgentActivity]] = {platform: [] for platform in PLATFORMS}
         self._changed = threading.Condition()
         self._open = False
@@ -421,7 +430,7 @@ class ZepGraphMemoryUpdater:
         digested = self._await_digestion()
         missing = count_missing(self.directory)
         result = GraphResult(missing, _explain(self._last_error) if missing else "", not digested,
-                             bool(self._search_stale or self.writes.stale))
+                             bool(self.writes.search_stale or self.writes.stale))
         logger.info("图谱写入结束: simulation_id=%s, 写入 %s 批, 缺 %s 条",
                     self.simulation_id, len(self.writes.episodes), missing)
         return result
@@ -546,13 +555,15 @@ class ZepGraphMemoryUpdater:
 
     def _remove_stale(self) -> None:
         """Take the previous run out of the graph, so a report does not mix the two."""
-        if self._search_stale:
-            # That run comes from a version that kept no list. Its episodes still carry its name.
+        if self.writes.search_stale and not self._resume:
+            # That run comes from a version that kept no list. Its episodes still carry its name, and so do
+            # those of this run. It is only safe to look for them before this run has written any.
             episodes = self._list_episodes(1000)
-            self._search_stale = episodes is None
+            self.writes.search_stale = episodes is None
             for episode in episodes or []:
                 metadata = getattr(episode, "metadata", None) or {}
-                if (metadata.get("source"), metadata.get("simulation_id")) == ("mirofish_simulation", self.simulation_id):
+                if (metadata.get("source"), metadata.get("simulation_id")) == (
+                        "mirofish_simulation", self.simulation_id) and episode.uuid_ not in self.writes.stale:
                     self.writes.stale.append(episode.uuid_)
         for episode_id in list(self.writes.stale):
             try:

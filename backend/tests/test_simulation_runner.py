@@ -481,3 +481,44 @@ def test_an_archive_that_cannot_be_completed_is_undone(engine, monkeypatch):
     with pytest.raises(PermissionError):
         SimulationRunner.archive_run(SID)
     assert sorted(name for name in os.listdir(engine.directory) if name != "archive") == before
+
+
+def test_a_line_cut_inside_a_character_does_not_break_reading_the_run(engine):
+    engine.start(enable_graph_memory_update=True, graph_id="graph-1")
+    engine.wait("completed")
+    SimulationRunner.stop_simulation(SID)
+    with open(engine.directory / "twitter" / "actions.jsonl", "ab") as log:
+        log.write('{"agent_id": 1, "action_args": {"content": "中'.encode()[:-1])
+    assert SimulationRunner.get_all_actions(SID)
+    assert graph_module.count_missing(str(engine.directory)) == 0
+
+
+def test_a_start_failing_on_the_disk_is_explained_without_paths(engine, monkeypatch):
+    def popen(*args, **options):
+        raise OSError(28, "No space left on device", str(engine.directory / "simulation.log"))
+
+    monkeypatch.setattr(runner_module.subprocess, "Popen", popen)
+    with pytest.raises(OSError):
+        engine.start()
+    state = SimulationRunner.get_run_state(SID)
+    assert state.error == "推演没能启动：磁盘空间不够了。清理空间后再试。"
+    assert "No space left" in state.error_detail
+
+
+@pytest.mark.parametrize("refused, waited", [(1, 0), (0, 10)])
+def test_windows_does_not_wait_for_a_process_that_refuses_to_close(monkeypatch, refused, waited):
+    commands, waits = [], []
+
+    def run(command, **_options):
+        commands.append("/F" in command)
+        return SimpleNamespace(returncode=refused)
+
+    def wait(timeout):
+        waits.append(timeout)
+        if not commands[-1]:
+            raise subprocess.TimeoutExpired("python", timeout)
+
+    monkeypatch.setattr(runner_module, "IS_WINDOWS", True)
+    monkeypatch.setattr(runner_module.subprocess, "run", run)
+    SimulationRunner._terminate_process(SimpleNamespace(pid=1, wait=wait), SID)
+    assert commands == [False, True] and waits[0] == waited

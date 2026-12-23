@@ -217,7 +217,8 @@ class FinishedProfiles:
         """By entity. Lines in another language or cut off by a crash are left out."""
         found: Dict[str, OasisAgentProfile] = {}
         try:
-            with open(self.path, encoding="utf-8") as handle:
+            # A cut can fall inside a character. Only that line may be lost.
+            with open(self.path, encoding="utf-8", errors="replace") as handle:
                 lines = handle.readlines()
         except FileNotFoundError:
             return found

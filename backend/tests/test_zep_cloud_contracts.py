@@ -409,11 +409,12 @@ def test_batch_non_success_terminal_states_fail(status):
         )
     )
 
-    with pytest.raises(Explained, match=status):
+    with pytest.raises(Explained, match="没有处理完.*1 段") as failure:
         builder._wait_for_batch(
             BatchSubmission("batch-1", "operation", [], 1),
             timeout=1,
         )
+    assert "bad" not in str(failure.value)
 
 
 def test_batch_wait_times_out_while_status_remains_nonterminal(monkeypatch):

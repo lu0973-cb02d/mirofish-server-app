@@ -28,7 +28,7 @@ import recsys_model
 from action_logger import PlatformActionLogger
 from activity_schedule import clock, minutes_per_round, pick_active_agents, total_rounds
 from briefing import brief
-from failure_text import Failure, classify
+from failure_text import Failure, classify, classify_call
 from interviews import until_stopped
 from llm_route import route_base_url, switch_model_route
 from model_calls import CallBudget, ModelCalls
@@ -126,6 +126,7 @@ class PlatformRun:
             failure, detail = classify(error), traceback.format_exc()[-2000:]
             if failure.kind == "unknown":
                 failure = Failure("crash", f"推演过程出错：{str(error)[:200] or type(error).__name__}")
+        self._calls.end_wait()
         if failure:
             self.outcome = "stopped" if self._calls.acted else "failed"
             self.say(failure.summary)
@@ -184,9 +185,8 @@ class PlatformRun:
             try:
                 self._answers[agent.social_agent_id] = {"response": (await interview(agent, prompt))["content"]}
             except Exception as error:
-                failure = classify(error)
-                self._answers[agent.social_agent_id] = {
-                    "error": str(error)[:500] if failure.kind == "unknown" else failure.summary}
+                self.say(f"采访没有得到回答：{str(error)[:500]}")
+                self._answers[agent.social_agent_id] = {"error": classify_call(error).summary}
 
         self.env._perform_llm_action, self.env._perform_interview_action = watched_act, watched_interview
 

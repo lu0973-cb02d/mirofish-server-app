@@ -104,3 +104,14 @@ def test_readable_files_become_a_project(upload):
 def test_a_project_needs_a_question_and_a_document(upload, form):
     assert upload(("一.md", TEXT.encode()), **form).status_code == 400
     assert ProjectManager.list_projects() == []
+
+
+def test_a_project_deleted_while_its_material_is_analysed_is_reported_as_deleted(upload, monkeypatch):
+    class Ontology:
+        def generate(self, **_options):
+            ProjectManager.delete_project(ProjectManager.list_projects()[0].project_id)
+            return {"entity_types": [], "edge_types": [], "analysis_summary": "摘要"}
+    monkeypatch.setattr(graph_api, "OntologyGenerator", Ontology)
+    response = upload(("一.md", TEXT.encode()))
+    assert response.status_code == 404 and "删除" in response.json["error"]
+    assert ProjectManager.list_projects() == []

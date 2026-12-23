@@ -20,6 +20,15 @@ def projects_dir(tmp_path, monkeypatch):
     return tmp_path / "projects"
 
 
+@pytest.mark.parametrize("overlap", [0, 50, 60, 99])
+def test_a_large_overlap_still_moves_on(overlap):
+    # The only full stop falls into the part that the next chunk repeats.
+    text = "甲" * 59 + "。" + "乙" * 200 + "尾"
+    chunks = TextProcessor.split_text(text, chunk_size=100, overlap=overlap)
+    assert chunks[0].startswith("甲") and chunks[-1].endswith("尾")
+    assert max(map(len, chunks)) <= 100 and sum(map(len, chunks)) >= len(text)
+
+
 def test_default_is_1500_with_unchanged_overlap():
     assert Config.DEFAULT_CHUNK_SIZE == 1500
     assert Config.DEFAULT_CHUNK_OVERLAP == 50

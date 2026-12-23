@@ -12,7 +12,7 @@ import asyncio
 import random
 from typing import Any, Awaitable, Callable, Optional
 
-from failure_text import NO_TOOLS, Failure, classify
+from failure_text import NO_TOOLS, Failure, classify_call
 
 # A stopped run cannot be resumed, so it is worth sitting out a few minutes of rate limiting.
 # Each delay is stretched by up to double, so that calls refused together do not return together.
@@ -21,7 +21,7 @@ RETRY_DELAYS = (10, 40, 120, 240)
 # One agent failing alone is not an outage; a round without an answer and this many failures in a row are.
 GIVE_UP_AFTER = 3
 # These blame the request rather than the service, so it takes more of them once others were answered.
-_PER_REQUEST = {"rejected", "context", "filtered"}
+_PER_REQUEST = {"rejected", "context", "filtered", "unusable"}
 GIVE_UP_AFTER_PER_REQUEST = 15
 # Answers without a single tool call, after which the model evidently cannot call tools.
 SILENT_ANSWERS = 10
@@ -73,7 +73,7 @@ class ModelCalls:
                 self._succeeded(acted=result is not None)
                 return result
             undo()
-            failure = classify(result)
+            failure = classify_call(result)
             # A timeout has already cost the client's own retries, up to twelve minutes.
             if delay is None or not failure.retryable or failure.kind == "timeout":
                 break
@@ -92,6 +92,10 @@ class ModelCalls:
         self.answered += 1
         self.acted += acted
         self._streak, self._given_up = 0, False
+        self.end_wait()
+
+    def end_wait(self) -> None:
+        """Take back the notice about retrying: the service answered, or the run is over."""
         if self._announced:
             self._announced = 0
             self._notify("")

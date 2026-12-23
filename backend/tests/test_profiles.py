@@ -190,3 +190,10 @@ def test_files_hold_what_oasis_reads(writer, tmp_path):
     assert [item["user_id"] for item in saved] == [0, 1]
     assert {"username", "name", "bio", "persona", "karma", "created_at", "age", "gender", "mbti",
             "country"} <= set(saved[0])
+
+
+def test_a_line_cut_off_inside_a_character_does_not_block_the_retry(finished):
+    finished.add(OasisAgentProfile(user_id=0, user_name="a", name="甲", bio="b", persona="p", source_entity_uuid="uuid-0"))
+    with open(finished.path, "ab") as handle:  # a full disk or a kill cuts between the bytes of one character
+        handle.write('\n{"locale": "zh", "profile": {"name": "乙'.encode()[:-1])
+    assert list(finished.load()) == ["uuid-0"]

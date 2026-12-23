@@ -133,7 +133,8 @@ def split_text_into_chunks(
             # 查找最近的句子结束符
             for sep in ['。', '！', '？', '.\n', '!\n', '?\n', '\n\n', '. ', '! ', '? ']:
                 last_sep = text[start:end].rfind(sep)
-                if last_sep != -1 and last_sep > chunk_size * 0.3:
+                # 断点落在重叠部分里的话，下一块又从原处开始，永远切不完
+                if last_sep > max(chunk_size * 0.3, overlap):
                     end = start + last_sep + len(sep)
                     break
         
