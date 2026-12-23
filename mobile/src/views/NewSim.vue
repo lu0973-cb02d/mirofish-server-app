@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { request, post, get, watchProject } from '../api.js'
 import { isNewServer } from '../compat.js'
@@ -15,8 +15,9 @@ const question = ref(draft?.question || '')
 const files = ref([])
 const pasting = ref(false)
 const pasted = ref(draft?.pasted || '')
-const restored = ref(!draft ? '' : draft.sent ? '这是上次提交的内容，当时没等到服务器回应。先到首页看看有没有新项目，有就不用再提交了。'
-  : '接着上次没写完的内容。' + (draft.files ? `当时选好的 ${draft.files} 个文件要重新选。` : '') + (draft.long ? '粘贴的材料太长，没有存下来，要重新粘贴。' : ''))
+const restored = ref(!draft ? ''
+  : (draft.sent ? '这是上次提交的内容，当时没等到服务器回应。先到首页看看有没有新项目，有就不用再提交了。' : '接着上次没写完的内容。')
+    + (draft.files ? `当时选好的 ${draft.files} 个文件要重新选。` : '') + (draft.long ? '粘贴的材料太长，没有存下来，要重新粘贴。' : ''))
 function keep(sent) {
   const long = pasted.value.length > 1e6
   if (!name.value && !question.value && !pasted.value && !files.value.length) removeCache('draft')
@@ -26,6 +27,7 @@ watch([name, question, pasted, () => files.value.length], () => keep(false))
 function clear() {
   name.value = question.value = pasted.value = restored.value = ''
   files.value = []
+  pasting.value = false
   removeCache('draft')
 }
 const phase = ref('')          // '' | analyzing | building
@@ -34,7 +36,7 @@ const model = ref('')
 const auto = ref(false)        // 新服务端会自动建图谱、准备环境
 const fileInput = ref(null)
 
-onMounted(async () => {
+onActivated(async () => {
   try {
     const s = await get('/studio-api/status')
     auto.value = isNewServer(s)
@@ -67,11 +69,13 @@ const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n /
 const total = computed(() => files.value.reduce((s, f) => s + f.size, 0) + new Blob([pasted.value]).size)
 const ready = computed(() => question.value.trim() && (files.value.length || pasted.value.trim()) && total.value < 50 * 1048576)
 
+const here = () => router.currentRoute.value.path === '/new'
 async function submit() {
   error.value = ''
   phase.value = 'analyzing'
-  keep(true)
   try {
+    await get('/studio-api/status')   // 连不上就停在这里，不算提交过
+    keep(true)
     const form = new FormData()
     for (const f of files.value) form.append('files', f, f.name)
     if (pasted.value.trim()) form.append('files', new File([pasted.value], '粘贴的材料.txt', { type: 'text/plain' }))
@@ -88,17 +92,18 @@ async function submit() {
       keep(false)
       throw e
     }
-    removeCache('draft')
+    if (readCache('draft')?.sent) removeCache('draft')
     phase.value = 'building'
     try { await post('/api/graph/build', { project_id: res.project_id, auto_prepare: true }, { timeout: 120000 }) }
     catch (e) { toast('材料已分析好，但开始构建时出错：' + e.message + '。请在详情页点"构建图谱"。', 'bad') }
     watchProject(res.project_id)
     tick('heavy')
-    router.replace('/p/' + res.project_id)
+    if (!readCache('draft')) clear()   // 等的时候又改过，就是在写下一个，留着
+    if (here()) router.replace('/p/' + res.project_id)
   } catch (e) {
     error.value = e.message
-    phase.value = ''
-  }
+    if (!here()) toast('新建推演没有成功，回到新建页看原因', 'bad')
+  } finally { phase.value = '' }
 }
 </script>
 
