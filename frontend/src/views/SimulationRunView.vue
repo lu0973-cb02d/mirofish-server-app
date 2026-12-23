@@ -121,13 +121,13 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  return {
-    organizing: '正在整理图谱',
-    completed: '推演完成',
-    ended: '提前结束',
-    stopped: '已手动停止',
-    error: '需要处理'
-  }[currentStatus.value] || '推演进行中'
+  return t({
+    organizing: 'step3.headerOrganizing',
+    completed: 'step3.headerCompleted',
+    ended: 'step3.headerEnded',
+    stopped: 'step3.headerStopped',
+    error: 'step3.headerError'
+  }[currentStatus.value] || 'step3.headerRunning')
 })
 
 // 整理图谱时图谱还在变化，继续刷新
@@ -156,6 +156,11 @@ const toggleMaximize = (target) => {
 }
 
 const handleGoBack = async () => {
+  // 整理图谱时直接返回：关闭采访环境或再停一次，都可能打断整理
+  if (currentStatus.value === 'organizing') {
+    router.push({ name: 'Simulation', params: { simulationId: currentSimulationId.value } })
+    return
+  }
   if (!window.confirm('返回环境设置会结束当前推演及采访环境，已产生的记录会保留。确定返回？')) return
   // 在返回 Step 2 之前，先关闭正在运行的模拟
   addLog(t('log.preparingGoBack'))
@@ -186,14 +191,14 @@ const handleGoBack = async () => {
       }
     } else {
       // 环境未运行，检查是否需要停止进程
-      // 整理图谱时再停一次等于放弃整理，这里不做
       if (currentStatus.value === 'processing') {
         addLog(t('log.stoppingSimProcess'))
         try {
           await stopSimulation({ simulation_id: currentSimulationId.value })
           addLog(t('log.simStopped'))
         } catch (err) {
-          addLog(t('log.stopSimFailed', { error: err.message }))
+          // 202：已经停下，正在整理图谱，不是失败
+          addLog(err.pending ? err.message : t('log.stopSimFailed', { error: err.message }))
         }
       }
     }

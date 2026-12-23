@@ -23,18 +23,19 @@ export const statusKind = (data) => {
   }
 }
 
-export const runStatusText = (data) => {
+// 文字在 locales 里，t 由界面传进来
+export const runStatusText = (data, t) => {
   switch (data.runner_status) {
     case 'starting':
     case 'running':
-    case 'paused': return '推演在后台继续运行。可以离开页面，稍后从工作台记录返回。'
-    case 'stopping': return '正在整理图谱，可能要几分钟到几十分钟。整理完就能生成报告。'
-    case 'completed': return '推演结果已保存，可以生成报告。刷新页面会继续查看本次记录。'
+    case 'paused': return t('step3.statusActive')
+    case 'stopping': return t('step3.statusOrganizing')
+    case 'completed': return t('step3.statusCompleted')
     case 'stopped': return data.error
-      ? `提前结束：${data.error} 已有记录可以直接生成报告。`
-      : '已手动停止。已有记录可以直接生成报告。'
-    case 'failed': return data.error || '本次推演未能完成，请检查连接后再决定是否重新推演。'
-    default: return '正在检查已有进度…'
+      ? t('step3.statusEndedEarly', { error: data.error })
+      : t('step3.statusStoppedByUser')
+    case 'failed': return data.error || t('step3.statusFailed')
+    default: return t('step3.statusChecking')
   }
 }
 
@@ -73,14 +74,7 @@ export const startParams = (simulationId, settings, force) => ({
   ...(force && { force: true })
 })
 
-export const rerunConfirmText = ({ platform, maxRounds }) => {
-  const platformText = { twitter: '只跑信息流平台', reddit: '只跑社区论坛' }[platform] || '两个平台都跑'
-  return [
-    '重新推演？',
-    '旧记录会移到存档，不会删除。',
-    '旧报告会标为过期，仍可查看。',
-    '会重新产生模型费用。',
-    '角色人设不用重做。',
-    `沿用：${platformText}，${maxRounds ? `最多 ${maxRounds} 轮` : '全部轮次'}。`
-  ].join('\n')
-}
+export const rerunConfirmText = ({ platform, maxRounds }, t) => t('step3.rerunConfirm', {
+  platform: t({ twitter: 'step2.platformTwitterOnly', reddit: 'step2.platformRedditOnly' }[platform] || 'step2.platformBoth'),
+  rounds: maxRounds ? t('step3.rerunRounds', { rounds: maxRounds }) : t('step3.rerunAllRounds')
+})

@@ -1,6 +1,6 @@
 <template>
   <div class="interaction-panel">
-    <div v-if="isStale" class="report-stale" role="status">这是重新推演前的报告。</div>
+    <div v-if="isStale" class="report-stale" role="status">{{ $t('common.staleReport') }}</div>
     <!-- Main Split Layout -->
     <div class="main-split-layout">
       <!-- LEFT PANEL: Report Style -->

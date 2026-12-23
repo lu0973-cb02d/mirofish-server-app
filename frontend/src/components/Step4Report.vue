@@ -1,6 +1,6 @@
 <template>
   <div class="report-panel">
-    <div v-if="isStale" class="report-stale" role="status">这是重新推演前的报告。</div>
+    <div v-if="isStale" class="report-stale" role="status">{{ $t('common.staleReport') }}</div>
     <div v-if="reportError || readWarning" class="report-notice" :class="{ 'report-notice-error': reportError }" role="status" aria-live="polite">
       <div>
         <strong>{{ reportError ? '报告生成未完成' : '连接暂时中断' }}</strong>

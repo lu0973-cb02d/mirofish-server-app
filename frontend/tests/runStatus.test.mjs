@@ -1,13 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   canRerun, canRetryGraph, canStop, isActive, isFinished, noticeLines, readRunSettings,
   rerunConfirmText, rerunSettings, runStatusText, settingsQuery, startParams, statusKind, visiblePlatforms
 } from '../src/utils/runStatus.js'
 
+const locale = (name) => JSON.parse(readFileSync(new URL(`../../locales/${name}.json`, import.meta.url), 'utf8'))
+const translator = (messages) => (key, params = {}) => {
+  const text = key.split('.').reduce((node, part) => node?.[part], messages)
+  assert.equal(typeof text, 'string', `missing ${key}`)
+  return text.replace(/\{(\w+)\}/g, (_, name) => params[name])
+}
+const t = translator(locale('zh'))
+
 test('stopped runs say whether the user stopped them', () => {
-  assert.match(runStatusText({ runner_status: 'stopped', error: null }), /^已手动停止/)
-  const early = runStatusText({ runner_status: 'stopped', error: '模型额度用完。' })
+  assert.match(runStatusText({ runner_status: 'stopped', error: null }, t), /^已手动停止/)
+  const early = runStatusText({ runner_status: 'stopped', error: '模型额度用完。' }, t)
   assert.match(early, /^提前结束：模型额度用完。/)
   assert.doesNotMatch(early, /手动/)
   assert.equal(statusKind({ runner_status: 'stopped', error: 'x' }), 'ended')
@@ -15,7 +24,7 @@ test('stopped runs say whether the user stopped them', () => {
 })
 
 test('stopping is shown as organizing the graph, not as simulating', () => {
-  assert.match(runStatusText({ runner_status: 'stopping' }), /^正在整理图谱/)
+  assert.match(runStatusText({ runner_status: 'stopping' }, t), /^正在整理图谱/)
   assert.equal(statusKind({ runner_status: 'stopping' }), 'organizing')
   assert.equal(isActive('stopping'), true)
   assert.equal(canStop('stopping'), false)
@@ -64,6 +73,13 @@ test('rerun keeps the last platform and rounds', () => {
     { platform: 'reddit', maxRounds: 24, maxRequests: null, autoReport: true })
   // A choice carried over from step two wins, including "all rounds".
   assert.equal(rerunSettings(readRunSettings({ platform: 'parallel' }), last).maxRounds, null)
-  const text = rerunConfirmText({ platform: 'reddit', maxRounds: 24 })
+  const text = rerunConfirmText({ platform: 'reddit', maxRounds: 24 }, t)
   for (const part of ['存档', '不会删除', '过期', '费用', '不用重做', '只跑社区论坛', '24 轮']) assert.ok(text.includes(part), part)
+})
+
+test('run status texts exist in both languages', () => {
+  const en = translator(locale('en'))
+  for (const status of ['idle', 'running', 'stopping', 'completed', 'stopped', 'failed']) runStatusText({ runner_status: status }, en)
+  assert.match(runStatusText({ runner_status: 'stopped', error: 'Quota.' }, en), /^Ended early: Quota\./)
+  assert.ok(rerunConfirmText({ platform: 'parallel', maxRounds: null }, en).includes('all rounds'))
 })

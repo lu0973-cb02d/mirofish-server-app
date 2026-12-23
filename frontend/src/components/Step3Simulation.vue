@@ -91,10 +91,10 @@
       </div>
 
       <div class="action-controls">
-        <button v-if="actionError && !isActive(status) && !canRerun(status)" class="action-btn" @click="start(settings, false)" :disabled="isStarting">重试启动</button>
-        <button v-if="canRerun(status)" class="action-btn" @click="requestRerun" :disabled="isStarting">重新推演</button>
+        <button v-if="actionError && !isActive(status) && !canRerun(status)" class="action-btn" @click="start(settings, false)" :disabled="isStarting">{{ $t('step3.retryStart') }}</button>
+        <button v-if="canRerun(status)" class="action-btn" @click="requestRerun" :disabled="isStarting">{{ $t('step3.rerun') }}</button>
         <button v-if="canStop(status)" class="action-btn" @click="requestStop" :disabled="isStopping">{{ isStopping ? '正在结束…' : '结束推演' }}</button>
-        <button v-if="status === 'stopping'" class="action-btn" @click="hurryStop" :disabled="isHurrying">不等图谱了</button>
+        <button v-if="status === 'stopping'" class="action-btn" @click="hurryStop" :disabled="isHurrying">{{ $t('step3.hurryStop') }}</button>
         <button 
           class="action-btn primary"
           :disabled="!isFinished(status) || isGeneratingReport"
@@ -109,20 +109,20 @@
 
     <div class="run-notice" :class="{ failure: actionError || connectionError || status === 'failed' || (status === 'stopped' && runStatus.error) }" role="status">
       <span v-if="actionError || connectionError">{{ actionError || connectionError }}</span>
-      <span v-else>{{ isStarting ? '正在启动推演…' : runStatusText(runStatus) }}</span>
+      <span v-else>{{ isStarting ? $t('step3.statusStarting') : runStatusText(runStatus, $t) }}</span>
       <button v-if="connectionError" class="notice-retry" @click="load(true)">重新连接</button>
     </div>
     <div v-if="notices.length" class="run-hints" role="status">
       <p v-for="(line, idx) in notices" :key="idx">{{ line }}</p>
     </div>
     <div v-if="canRetryGraph(runStatus)" class="run-notice failure">
-      <span>有 {{ runStatus.graph_missing_count }} 条动作没写进图谱，报告可能缺少这部分。</span>
-      <button class="notice-retry" :disabled="isRetryingGraph" @click="retryGraph">补写</button>
+      <span>{{ $t('step3.graphMissing', { count: runStatus.graph_missing_count }) }}</span>
+      <button class="notice-retry" :disabled="isRetryingGraph" @click="retryGraph">{{ $t('step3.retryGraph') }}</button>
     </div>
     <details v-if="runStatus.error_detail" class="run-detail">
-      <summary>详情</summary>
+      <summary>{{ $t('step3.detail') }}</summary>
       <pre>{{ runStatus.error_detail }}</pre>
-      <button class="notice-retry" @click="copyDetail">{{ copyLabel }}</button>
+      <button class="notice-retry" @click="copyDetail">{{ $t(`step3.${copyState}`) }}</button>
     </details>
 
     <!-- Main Content: Dual Timeline -->
@@ -286,7 +286,7 @@
 
         <div v-if="allActions.length === 0" class="waiting-state">
           <div v-if="!canRerun(status)" class="pulse-ring"></div>
-          <span>{{ canRerun(status) ? '没有可显示的行动记录。' : '正在等待角色行动，首次启动需要加载推演环境…' }}</span>
+          <span>{{ canRerun(status) ? $t('step3.noActions') : '正在等待角色行动，首次启动需要加载推演环境…' }}</span>
         </div>
       </div>
     </div>
@@ -352,7 +352,7 @@ const actionError = ref(null)
 const connectionError = ref(null)
 const runStatus = ref({})
 const reportId = ref(null)
-const copyLabel = ref('复制')
+const copyState = ref('copy')
 const allActions = ref([]) // 所有动作（增量累积）
 const actionIds = ref(new Set()) // 用于去重的动作ID集合
 const scrollContainer = ref(null)
@@ -449,7 +449,7 @@ const start = async (choice, force) => {
 
 const requestRerun = () => {
   const choice = rerunSettings(props.settings, runStatus.value)
-  if (window.confirm(rerunConfirmText(choice))) start(choice, true)
+  if (window.confirm(rerunConfirmText(choice, t))) start(choice, true)
 }
 
 // 停止；图谱还在整理时再调一次表示不等了
@@ -494,17 +494,19 @@ const retryGraph = async () => {
 const copyDetail = async () => {
   try {
     await navigator.clipboard.writeText(runStatus.value.error_detail)
-    copyLabel.value = '已复制'
+    copyState.value = 'copied'
   } catch {
-    copyLabel.value = '复制失败，请手动选中'
+    copyState.value = 'copyFailed'
   }
 }
 
 // 轮询状态
 let statusTimer = null
 let detailTimer = null
+let disposed = false
 
 const startPolling = () => {
+  if (disposed) return // 开跑、停止等请求可能在离开页面后才回来
   statusTimer ||= setInterval(fetchRunStatus, 2000)
   detailTimer ||= setInterval(fetchRunStatusDetail, 3000)
 }
@@ -544,7 +546,7 @@ const applyStatus = (data) => {
   stopPolling()
   if (next === previous) return
   actionError.value = null
-  copyLabel.value = '复制'
+  copyState.value = 'copy'
   fetchRunStatusDetail()
   if (next === 'completed') addLog(t('log.simCompleted'))
   else if (next === 'stopped') addLog(data.error ? t('log.simEndedEarly', { error: data.error }) : t('log.simStoppedSuccess'))
@@ -735,6 +737,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   generation += 1
   stopPolling()
 })
