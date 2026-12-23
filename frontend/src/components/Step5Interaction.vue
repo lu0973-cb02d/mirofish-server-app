@@ -7,14 +7,14 @@
       <div class="left-panel report-style" ref="leftPanel">
         <div v-if="reportLoadError" class="interaction-notice" role="status">
           <p>{{ reportLoadError }}</p>
-          <button type="button" :disabled="isLoadingReport" @click="loadReportData">{{ isLoadingReport ? '正在读取…' : '恢复查看' }}</button>
+          <button type="button" :disabled="isLoadingReport" @click="loadReportData">{{ isLoadingReport ? $t('main.reading') : $t('main.restoreView') }}</button>
         </div>
         <div v-if="reportOutline" class="report-content-wrapper">
           <!-- Report Header -->
           <div class="report-header-block">
             <div class="report-meta">
-              <span class="report-tag">推演分析报告</span>
-              <span class="report-id">报告编号：{{ reportId || '待确认' }}</span>
+              <span class="report-tag">{{ $t('step4.reportTag') }}</span>
+              <span class="report-id">{{ $t('step4.reportIdLabel', { id: reportId || $t('step4.toBeConfirmed') }) }}</span>
             </div>
             <h1 class="main-title">{{ reportOutline.title }}</h1>
             <p class="sub-title">{{ reportOutline.summary }}</p>
@@ -77,7 +77,7 @@
             <div class="waiting-ring"></div>
             <div class="waiting-ring"></div>
           </div>
-          <span class="waiting-text">{{ reportLoadError ? '报告暂时无法读取，请恢复查看' : '正在读取已保存的报告…' }}</span>
+          <span class="waiting-text">{{ reportLoadError ? $t('step5.reportUnreadable') : $t('step5.loadingSavedReport') }}</span>
         </div>
       </div>
 
@@ -90,8 +90,8 @@
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           </svg>
           <div class="action-bar-text">
-            <span class="action-bar-title">报告问答与角色采访</span>
-            <span class="action-bar-subtitle mono">共 {{ profiles.length }} 位角色可选择</span>
+            <span class="action-bar-title">{{ $t('step5.panelTitle') }}</span>
+            <span class="action-bar-subtitle mono">{{ $t('step5.charactersAvailable', { count: profiles.length }) }}</span>
           </div>
         </div>
           <div class="action-bar-tabs">
@@ -103,13 +103,13 @@
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
               </svg>
-              <span>询问报告助手</span>
+              <span>{{ $t('step5.askAssistant') }}</span>
             </button>
             <div class="agent-dropdown" v-if="profiles.length > 0">
               <button 
                 class="tab-pill agent-pill"
                 :aria-expanded="showAgentDropdown"
-                aria-label="选择采访角色"
+                :aria-label="$t('step5.chooseInterviewee')"
                 :class="{ active: activeTab === 'chat' && chatTarget === 'agent' }"
                 @click="toggleAgentDropdown"
               >
@@ -117,7 +117,7 @@
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                   <circle cx="12" cy="7" r="4"></circle>
                 </svg>
-                <span>{{ nameOf(selectedAgent) || '选择角色采访' }}</span>
+                <span>{{ nameOf(selectedAgent) || $t('step5.pickCharacter') }}</span>
                 <svg class="dropdown-arrow" :class="{ open: showAgentDropdown }" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -152,7 +152,7 @@
                 <path d="M9 11l3 3L22 4"></path>
                 <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
               </svg>
-              <span>批量采访</span>
+              <span>{{ $t('step5.batchInterview') }}</span>
             </button>
           </div>
         </div>
@@ -167,10 +167,10 @@
             <div class="tools-card-header">
               <div class="tools-card-avatar">R</div>
               <div class="tools-card-info">
-                <div class="tools-card-name">报告助手</div>
-                <div class="tools-card-subtitle">结合报告、图谱与采访结果，帮助你追问推演中的细节。</div>
+                <div class="tools-card-name">{{ $t('step5.assistantName') }}</div>
+                <div class="tools-card-subtitle">{{ $t('step5.assistantDesc') }}</div>
               </div>
-              <button class="tools-card-toggle" :aria-expanded="showToolsDetail" :aria-label="showToolsDetail ? '收起助手能力说明' : '展开助手能力说明'" @click="showToolsDetail = !showToolsDetail">
+              <button class="tools-card-toggle" :aria-expanded="showToolsDetail" :aria-label="showToolsDetail ? $t('step5.hideTools') : $t('step5.showTools')" @click="showToolsDetail = !showToolsDetail">
                 <svg :class="{ 'is-expanded': showToolsDetail }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -185,8 +185,8 @@
                     </svg>
                   </div>
                   <div class="tool-content">
-                    <div class="tool-name">深度分析</div>
-                    <div class="tool-desc">从多个角度查找相关事实，分析事件之间的联系。</div>
+                    <div class="tool-name">{{ $t('step4.toolInsight') }}</div>
+                    <div class="tool-desc">{{ $t('step5.insightDesc') }}</div>
                   </div>
                 </div>
                 <div class="tool-item tool-blue">
@@ -197,8 +197,8 @@
                     </svg>
                   </div>
                   <div class="tool-content">
-                    <div class="tool-name">全景检索</div>
-                    <div class="tool-desc">查看推演中的人物、事件与关系，了解整体变化。</div>
+                    <div class="tool-name">{{ $t('step4.toolPanorama') }}</div>
+                    <div class="tool-desc">{{ $t('step5.panoramaDesc') }}</div>
                   </div>
                 </div>
                 <div class="tool-item tool-orange">
@@ -208,8 +208,8 @@
                     </svg>
                   </div>
                   <div class="tool-content">
-                    <div class="tool-name">快速检索</div>
-                    <div class="tool-desc">快速查找与你的问题相关的具体事实。</div>
+                    <div class="tool-name">{{ $t('step4.toolQuick') }}</div>
+                    <div class="tool-desc">{{ $t('step5.quickDesc') }}</div>
                   </div>
                 </div>
                 <div class="tool-item tool-green">
@@ -221,8 +221,8 @@
                     </svg>
                   </div>
                   <div class="tool-content">
-                    <div class="tool-name">角色采访</div>
-                    <div class="tool-desc">向推演中的角色提问，了解他们的观点与经历。</div>
+                    <div class="tool-name">{{ $t('step4.toolInterview') }}</div>
+                    <div class="tool-desc">{{ $t('step5.interviewDesc') }}</div>
                   </div>
                 </div>
               </div>
@@ -240,7 +240,7 @@
                   <span class="profile-card-profession">{{ selectedAgent.profession || $t('step2.unknownProfession') }}</span>
                 </div>
               </div>
-              <button class="profile-card-toggle" :aria-expanded="showFullProfile" :aria-label="showFullProfile ? '收起角色简介' : '展开角色简介'" @click="showFullProfile = !showFullProfile">
+              <button class="profile-card-toggle" :aria-expanded="showFullProfile" :aria-label="showFullProfile ? $t('step5.hideBio') : $t('step5.showBio')" @click="showFullProfile = !showFullProfile">
                 <svg :class="{ 'is-expanded': showFullProfile }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -255,7 +255,7 @@
           </div>
 
           <!-- Chat Messages -->
-          <button v-if="chatHistory.length && !isSending" class="action-link chat-clear" @click="clearChat">清空这组对话</button>
+          <button v-if="chatHistory.length && !isSending" class="action-link chat-clear" @click="clearChat">{{ $t('step5.clearThread') }}</button>
           <div class="chat-messages" ref="chatMessages">
             <div v-if="chatHistory.length === 0" class="chat-empty">
               <div class="empty-icon">
@@ -264,7 +264,7 @@
                 </svg>
               </div>
               <p class="empty-text">
-                {{ chatTarget === 'report_agent' ? '向报告助手提问，进一步了解报告内容' : $t('step5.chatEmptyAgent') }}
+                {{ chatTarget === 'report_agent' ? $t('step5.chatEmptyAssistant') : $t('step5.chatEmptyAgent') }}
               </p>
             </div>
             <div 
@@ -280,7 +280,7 @@
               <div class="message-content">
                 <div class="message-header">
                   <span class="sender-name">
-                    {{ msg.role === 'user' ? '你' : (chatTarget === 'report_agent' ? '报告助手' : (nameOf(selectedAgent) || '角色')) }}
+                    {{ msg.role === 'user' ? $t('step5.you') : (chatTarget === 'report_agent' ? $t('step5.assistantName') : (nameOf(selectedAgent) || $t('step4.character'))) }}
                   </span>
                   <span class="message-time">{{ formatTime(msg.time) }}</span>
                 </div>
@@ -306,7 +306,7 @@
             <textarea 
               v-model="chatInput"
               class="chat-input"
-              aria-label="向当前对话对象提问"
+              :aria-label="$t('step5.askCurrent')"
               :placeholder="$t('step5.chatInputPlaceholder')"
               @keydown.enter.exact.prevent="sendMessage"
               :disabled="isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
@@ -315,7 +315,7 @@
             ></textarea>
             <button 
               class="send-btn"
-              aria-label="发送问题"
+              :aria-label="$t('step5.sendQuestion')"
               @click="sendMessage"
               :disabled="!chatInput.trim() || isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
             >
@@ -375,7 +375,7 @@
               <textarea 
                 v-model="surveyQuestion"
                 class="survey-input"
-                aria-label="批量采访问题"
+                :aria-label="$t('step5.batchQuestion')"
                 :placeholder="$t('step5.surveyInputPlaceholder')"
                 rows="3"
               ></textarea>
@@ -544,7 +544,7 @@ const loadChats = async () => {
 }
 
 const clearChat = async () => {
-  if (!window.confirm('清空这组对话？服务器上的记录也会删除，不能恢复。')) return
+  if (!window.confirm(t('step5.confirmClear'))) return
   const thread = currentThread.value
   const cleared = chatHistory.value
   try {
@@ -644,8 +644,8 @@ const askAgent = async (text, earlier) => {
   
   let prompt = text
   if (earlier.length) {
-    const context = earlier.slice(-6).map(msg => `${msg.role === 'user' ? '提问者' : '你'}：${msg.content}`).join('\n')
-    prompt = `以下是我们之前的对话：\n${context}\n\n现在我的新问题是：${text}`
+    const context = earlier.slice(-6).map(msg => t('step5.transcriptLine', { speaker: msg.role === 'user' ? t('step5.promptAsker') : t('step5.promptAnswerer'), content: msg.content })).join('\n')
+    prompt = t('step5.followUpPrompt', { context, question: text })
   }
   const { data } = await interviewAgents({
     simulation_id: props.simulationId,
@@ -707,14 +707,14 @@ const submitSurvey = async () => {
     const { data } = await interviewAgents({ simulation_id: props.simulationId, interviews })
     const replies = interviews.map(({ agent_id: idx }) => {
       const answer = interviewAnswer(data, idx)
-      return newMessage('assistant', answer.text || (answer.reason ? `没有答上来：${answer.reason}` : t('step5.noResponse')),
-        { who: nameOf(profiles.value[idx]) || `角色 ${idx}`, ...(answer.text ? {} : { error: true }) })
+      return newMessage('assistant', answer.text || (answer.reason ? t('step5.noAnswerReason', { reason: answer.reason }) : t('step5.noResponse')),
+        { who: nameOf(profiles.value[idx]) || t('step2.characterNumber', { id: idx }), ...(answer.text ? {} : { error: true }) })
     })
     addMessages('survey', asked, ...replies)
     surveyResults.value = lastSurvey(threads.value.survey)
     addLog(t('log.receivedReplies', { count: replies.length }))
   } catch (err) {
-    surveyError.value = `采访请求未完成：${(err.message || '暂时无法连接采访环境').replace(/。$/, '')}。已收到的结果仍会保留。`
+    surveyError.value = t('step5.surveyFailed', { reason: (err.message || t('step5.envUnreachable')).replace(/。$/, '') })
     addLog(t('log.surveySendFailed', { error: err.message }))
     checkEnv()
   } finally {
@@ -748,11 +748,11 @@ const loadReportData = async () => {
       if (revision !== reportLoadRevision || reportId !== props.reportId) return
       reportLoadError.value = ''
     } else {
-      throw new Error(reportRes.error || '暂时无法读取报告')
+      throw new Error(reportRes.error || t('step5.readReportFailed'))
     }
   } catch (err) {
     if (revision !== reportLoadRevision || reportId !== props.reportId) return
-    reportLoadError.value = '暂时无法读取完整报告，已有内容仍可查看。恢复查看会重新读取保存的记录。'
+    reportLoadError.value = t('step5.readFullReportFailed')
     addLog(t('log.loadReportFailed', { error: err.message }))
   } finally {
     if (revision === reportLoadRevision) isLoadingReport.value = false

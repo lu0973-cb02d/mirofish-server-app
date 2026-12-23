@@ -24,7 +24,7 @@
         <LanguageSwitcher />
         <div class="step-divider"></div>
         <div class="workflow-step">
-          <span class="step-num">第 5/5 步</span>
+          <span class="step-num">{{ $t('main.stepOf', { step: 5 }) }}</span>
           <span class="step-name">{{ $tm('main.stepNames')[4] }}</span>
         </div>
         <div class="step-divider"></div>
@@ -116,10 +116,10 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  if (currentStatus.value === 'error') return '需要处理'
-  if (currentStatus.value === 'completed') return '已完成'
-  if (currentStatus.value === 'processing') return '正在回复'
-  return '可以交流'
+  if (currentStatus.value === 'error') return t('step3.headerError')
+  if (currentStatus.value === 'completed') return t('common.completed')
+  if (currentStatus.value === 'processing') return t('main.statusReplying')
+  return t('main.statusChatReady')
 })
 
 // --- Helpers ---

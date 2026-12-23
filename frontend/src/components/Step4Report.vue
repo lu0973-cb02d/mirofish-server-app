@@ -3,12 +3,12 @@
     <div v-if="isStale" class="report-stale" role="status">{{ $t('common.staleReport') }}</div>
     <div v-if="reportError || readWarning" class="report-notice" :class="{ 'report-notice-error': reportError }" role="status" aria-live="polite">
       <div>
-        <strong>{{ reportError ? '报告生成未完成' : '连接暂时中断' }}</strong>
+        <strong>{{ reportError ? $t('step4.reportIncomplete') : $t('step2.titleDisconnected') }}</strong>
         <p>{{ reportError || readWarning }}</p>
-        <p>已生成的内容会保留。恢复查看只会读取现有进度。</p>
+        <p>{{ $t('step4.contentKept') }}</p>
       </div>
-      <button type="button" :disabled="isReading" @click="startPolling">{{ isReading ? '正在读取…' : '恢复查看' }}</button>
-      <button v-if="reportError && simulationId" type="button" @click="router.push(`/simulation/${simulationId}/start`)">返回推演并重试报告</button>
+      <button type="button" :disabled="isReading" @click="startPolling">{{ isReading ? $t('main.reading') : $t('main.restoreView') }}</button>
+      <button v-if="reportError && simulationId" type="button" @click="router.push(`/simulation/${simulationId}/start`)">{{ $t('step4.backAndRetry') }}</button>
     </div>
     <!-- Main Split Layout -->
     <div class="main-split-layout">
@@ -18,8 +18,8 @@
           <!-- Report Header -->
           <div class="report-header-block">
             <div class="report-meta">
-              <span class="report-tag">推演分析报告</span>
-              <span class="report-id">报告编号：{{ reportId || '待确认' }}</span>
+              <span class="report-tag">{{ $t('step4.reportTag') }}</span>
+              <span class="report-id">{{ $t('step4.reportIdLabel', { id: reportId || $t('step4.toBeConfirmed') }) }}</span>
             </div>
             <h1 class="main-title">{{ reportOutline.title }}</h1>
             <p class="sub-title">{{ reportOutline.summary }}</p>
@@ -99,15 +99,15 @@
         <div class="workflow-overview" v-if="agentLogs.length > 0 || reportOutline">
           <div class="workflow-metrics">
             <div class="metric">
-              <span class="metric-label">已完成章节</span>
+              <span class="metric-label">{{ $t('step4.completedSections') }}</span>
               <span class="metric-value mono">{{ completedSections }}/{{ totalSections }}</span>
             </div>
             <div class="metric">
-              <span class="metric-label">已用时间</span>
+              <span class="metric-label">{{ $t('step4.elapsedTime') }}</span>
               <span class="metric-value mono">{{ formatElapsedTime }}</span>
             </div>
             <div class="metric">
-              <span class="metric-label">检索与采访次数</span>
+              <span class="metric-label">{{ $t('step4.toolCallCount') }}</span>
               <span class="metric-value mono">{{ totalToolCalls }}</span>
             </div>
             <div class="metric metric-right">
@@ -176,11 +176,11 @@
                   <!-- Report Start -->
                   <template v-if="log.action === 'report_start'">
                     <div class="info-row">
-                      <span class="info-key">推演编号</span>
+                      <span class="info-key">{{ $t('step2.simulationId') }}</span>
                       <span class="info-val mono">{{ log.details?.simulation_id }}</span>
                     </div>
                     <div class="info-row" v-if="log.details?.simulation_requirement">
-                      <span class="info-key">推演需求</span>
+                      <span class="info-key">{{ $t('step4.requirement') }}</span>
                       <span class="info-val">{{ log.details.simulation_requirement }}</span>
                     </div>
                   </template>
@@ -192,7 +192,7 @@
                   <template v-if="log.action === 'planning_complete'">
                     <div class="status-message success">{{ log.details?.message }}</div>
                     <div class="outline-badge" v-if="log.details?.outline">
-                      {{ log.details.outline.sections?.length || 0 }} 个章节已规划
+                      {{ $t('step4.sectionsPlanned', { count: log.details.outline.sections?.length || 0 }) }}
                     </div>
                   </template>
 
@@ -317,12 +317,12 @@
                   <!-- LLM Response -->
                   <template v-if="log.action === 'llm_response'">
                     <div class="llm-meta">
-                      <span class="meta-tag">第 {{ log.details?.iteration }} 次分析</span>
+                      <span class="meta-tag">{{ $t('step4.analysisIteration', { n: log.details?.iteration }) }}</span>
                       <span class="meta-tag" :class="{ active: log.details?.has_tool_calls }">
-                        调用工具：{{ log.details?.has_tool_calls ? '是' : '否' }}
+                        {{ $t('step4.usedTools', { value: log.details?.has_tool_calls ? $t('step4.yes') : $t('step4.no') }) }}
                       </span>
                       <span class="meta-tag" :class="{ active: log.details?.has_final_answer, 'final-answer': log.details?.has_final_answer }">
-                        生成章节内容：{{ log.details?.has_final_answer ? '是' : '否' }}
+                        {{ $t('step4.wroteSection', { value: log.details?.has_final_answer ? $t('step4.yes') : $t('step4.no') }) }}
                       </span>
                     </div>
                     <!-- 当是最终答案时，显示特殊提示 -->
@@ -330,7 +330,7 @@
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="20 6 9 17 4 12"></polyline>
                       </svg>
-                      <span>“{{ log.section_title }}”的内容已生成</span>
+                      <span>{{ $t('step4.sectionReady', { title: log.section_title }) }}</span>
                     </div>
                     <div v-if="expandedLogs.has(log.timestamp) && log.details?.response" class="llm-content">
                       <pre>{{ log.details.response }}</pre>
@@ -344,33 +344,33 @@
                         <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
                         <polyline points="22 4 12 14.01 9 11.01"></polyline>
                       </svg>
-                      <span>报告已生成</span>
+                      <span>{{ $t('api.reportGenerated') }}</span>
                     </div>
                   </template>
                   <template v-if="log.action === 'error'">
-                    <div class="report-log-error" role="alert">{{ log.details?.error || log.details?.message || '这一步未完成，请查看错误信息。' }}</div>
+                    <div class="report-log-error" role="alert">{{ log.details?.error || log.details?.message || $t('step4.stepFailed') }}</div>
                   </template>
                 </div>
 
                 <!-- Footer: Elapsed Time + Action Buttons -->
                 <div class="timeline-footer" v-if="log.elapsed_seconds || (log.action === 'tool_call' && log.details?.parameters) || log.action === 'tool_result' || (log.action === 'llm_response' && log.details?.response)">
-                  <span v-if="log.elapsed_seconds" class="elapsed-badge">+{{ log.elapsed_seconds.toFixed(1) }} 秒</span>
+                  <span v-if="log.elapsed_seconds" class="elapsed-badge">+{{ $t('step4.seconds', { n: log.elapsed_seconds.toFixed(1) }) }}</span>
                   <span v-else class="elapsed-placeholder"></span>
                   
                   <div class="footer-actions">
                     <!-- Tool Call: Show/Hide Params -->
                     <button v-if="log.action === 'tool_call' && log.details?.parameters" class="action-btn" @click.stop="toggleLogExpand(log)">
-                      {{ expandedLogs.has(log.timestamp) ? '收起查询条件' : '查看查询条件' }}
+                      {{ expandedLogs.has(log.timestamp) ? $t('step4.hideParams') : $t('step4.showParams') }}
                     </button>
                     
                     <!-- Tool Result: Raw/Structured View -->
                     <button v-if="log.action === 'tool_result'" class="action-btn" @click.stop="toggleRawResult(log.timestamp, $event)">
-                      {{ showRawResult[log.timestamp] ? '查看整理结果' : '查看原始结果' }}
+                      {{ showRawResult[log.timestamp] ? $t('step4.showFormatted') : $t('step4.showRaw') }}
                     </button>
                     
                     <!-- LLM Response: Show/Hide Response -->
                     <button v-if="log.action === 'llm_response' && log.details?.response" class="action-btn" @click.stop="toggleLogExpand(log)">
-                      {{ expandedLogs.has(log.timestamp) ? '收起回复' : '查看回复' }}
+                      {{ expandedLogs.has(log.timestamp) ? $t('step4.hideResponse') : $t('step4.showResponse') }}
                     </button>
                   </div>
                 </div>
@@ -381,7 +381,7 @@
           <!-- Empty State -->
           <div v-if="agentLogs.length === 0 && !isComplete" class="workflow-empty">
             <div class="empty-pulse"></div>
-            <span>等待报告准备进度…</span>
+            <span>{{ $t('step4.waitingProgress') }}</span>
           </div>
         </div>
       </div>
@@ -390,8 +390,8 @@
     <!-- Bottom Console Logs -->
     <div class="console-logs">
       <div class="log-header">
-        <span class="log-title">运行日志</span>
-        <span class="log-id">{{ reportId || '尚未创建报告' }}</span>
+        <span class="log-title">{{ $t('step4.runLog') }}</span>
+        <span class="log-id">{{ reportId || $t('step4.noReportYet') }}</span>
       </div>
       <div class="log-content" ref="logContent">
         <div class="log-line" v-for="(log, idx) in consoleLogs" :key="idx">
@@ -450,10 +450,10 @@ const isReading = ref(false)
 const readErrors = reactive({ agent: '', console: '', report: '' })
 const readWarning = computed(() => Object.values(readErrors).filter(Boolean).join(' '))
 const reportWaitingText = computed(() => {
-  if (reportError.value) return '报告生成已中断，请查看错误说明'
-  if (readWarning.value) return '连接暂时中断，正在恢复读取…'
-  if (isComplete.value) return '正在读取已完成的报告…'
-  return '正在等待报告大纲…'
+  if (reportError.value) return t('step4.waitingInterrupted')
+  if (readWarning.value) return t('step4.waitingReconnect')
+  if (isComplete.value) return t('step4.waitingLoadDone')
+  return t('step4.waitingOutline')
 })
 
 // Toggle functions
@@ -522,39 +522,40 @@ const isLogCollapsed = (log) => {
 // Tool configurations with display names and colors
 const toolConfig = {
   'insight_forge': {
-    name: '深度分析',
+    nameKey: 'step4.toolInsight',
     color: 'purple',
     icon: 'lightbulb' // 灯泡图标 - 代表洞察
   },
   'panorama_search': {
-    name: '全景检索',
+    nameKey: 'step4.toolPanorama',
     color: 'blue',
     icon: 'globe' // 地球图标 - 代表全景搜索
   },
   'interview_agents': {
-    name: '角色采访',
+    nameKey: 'step4.toolInterview',
     color: 'green',
     icon: 'users' // 用户图标 - 代表对话
   },
   'quick_search': {
-    name: '快速检索',
+    nameKey: 'step4.toolQuick',
     color: 'orange',
     icon: 'zap' // 闪电图标 - 代表快速
   },
   'get_graph_statistics': {
-    name: '图谱统计',
+    nameKey: 'step4.toolStats',
     color: 'cyan',
     icon: 'chart' // 图表图标 - 代表统计
   },
   'get_entities_by_type': {
-    name: '对象查询',
+    nameKey: 'step4.toolEntities',
     color: 'pink',
     icon: 'database' // 数据库图标 - 代表实体
   }
 }
 
 const getToolDisplayName = (toolName) => {
-  return toolConfig[toolName]?.name || toolName
+  const nameKey = toolConfig[toolName]?.nameKey
+  return nameKey ? t(nameKey) : toolName
 }
 
 const getToolColor = (toolName) => {
@@ -1000,30 +1001,30 @@ const InsightDisplay = {
     const formatSize = (length) => {
       if (!length) return ''
       if (length >= 1000) {
-        return `${(length / 1000).toFixed(1)} 千字符`
+        return t('step4.kChars', { n: (length / 1000).toFixed(1) })
       }
-      return `${length} 字符`
+      return t('step4.chars', { n: length })
     }
     
     return () => h('div', { class: 'insight-display' }, [
       // Header Section - like interview header
       h('div', { class: 'insight-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, '深度分析'),
+          h('div', { class: 'header-title' }, t('step4.toolInsight')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.facts || props.result.facts.length),
-              h('span', { class: 'stat-label' }, '条事实')
+              h('span', { class: 'stat-label' }, t('step4.unitFacts'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.entities || props.result.entities.length),
-              h('span', { class: 'stat-label' }, '个对象')
+              h('span', { class: 'stat-label' }, t('step4.unitEntities'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.relationships || props.result.relations.length),
-              h('span', { class: 'stat-label' }, '条关系')
+              h('span', { class: 'stat-label' }, t('step4.unitRelations'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1141,7 +1142,7 @@ const InsightDisplay = {
           h('div', { class: 'subqueries-list' },
             props.result.subQueries.map((sq, i) => 
               h('div', { class: 'subquery-item', key: i }, [
-                h('span', { class: 'subquery-number' }, `问 ${i + 1}`),
+                h('span', { class: 'subquery-number' }, t('step4.questionNumber', { n: i + 1 })),
                 h('div', { class: 'subquery-text' }, sq)
               ])
             )
@@ -1172,25 +1173,25 @@ const PanoramaDisplay = {
     const formatSize = (length) => {
       if (!length) return ''
       if (length >= 1000) {
-        return `${(length / 1000).toFixed(1)} 千字符`
+        return t('step4.kChars', { n: (length / 1000).toFixed(1) })
       }
-      return `${length} 字符`
+      return t('step4.chars', { n: length })
     }
     
     return () => h('div', { class: 'panorama-display' }, [
       // Header Section
       h('div', { class: 'panorama-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, '全景检索'),
+          h('div', { class: 'header-title' }, t('step4.toolPanorama')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.nodes),
-              h('span', { class: 'stat-label' }, '个对象')
+              h('span', { class: 'stat-label' }, t('step4.unitEntities'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.edges),
-              h('span', { class: 'stat-label' }, '条关系')
+              h('span', { class: 'stat-label' }, t('step4.unitRelations'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1307,9 +1308,9 @@ const InterviewDisplay = {
     const formatSize = (length) => {
       if (!length) return ''
       if (length >= 1000) {
-        return `${(length / 1000).toFixed(1)} 千字符`
+        return t('step4.kChars', { n: (length / 1000).toFixed(1) })
       }
-      return `${length} 字符`
+      return t('step4.chars', { n: length })
     }
     
     // Clean quote text - remove leading list numbers to avoid double numbering
@@ -1452,16 +1453,16 @@ const InterviewDisplay = {
       // Header Section
       h('div', { class: 'interview-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, '角色采访'),
+          h('div', { class: 'header-title' }, t('step4.toolInterview')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.successCount || props.result.interviews.length),
-              h('span', { class: 'stat-label' }, '位已采访')
+              h('span', { class: 'stat-label' }, t('step4.unitInterviewed'))
             ]),
             props.result.totalCount > 0 && h('span', { class: 'stat-divider' }, '/'),
             props.result.totalCount > 0 && h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.totalCount),
-              h('span', { class: 'stat-label' }, '位采访对象')
+              h('span', { class: 'stat-label' }, t('step4.unitInterviewees'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1478,7 +1479,7 @@ const InterviewDisplay = {
           onClick: () => { activeIndex.value = i }
         }, [
           h('span', { class: 'tab-avatar' }, interview.name ? interview.name.charAt(0) : (i + 1)),
-          h('span', { class: 'tab-name' }, interview.title || interview.name || `角色 ${i + 1}`)
+          h('span', { class: 'tab-name' }, interview.title || interview.name || t('step2.characterNumber', { id: i + 1 }))
         ]))
       ),
       
@@ -1488,7 +1489,7 @@ const InterviewDisplay = {
         h('div', { class: 'agent-profile' }, [
           h('div', { class: 'profile-avatar' }, props.result.interviews[activeIndex.value]?.name?.charAt(0) || 'A'),
           h('div', { class: 'profile-info' }, [
-            h('div', { class: 'profile-name' }, props.result.interviews[activeIndex.value]?.name || '角色'),
+            h('div', { class: 'profile-name' }, props.result.interviews[activeIndex.value]?.name || t('step4.character')),
             h('div', { class: 'profile-role' }, props.result.interviews[activeIndex.value]?.role || ''),
             props.result.interviews[activeIndex.value]?.bio && h('div', { class: 'profile-bio' }, props.result.interviews[activeIndex.value].bio)
           ])
@@ -1496,7 +1497,7 @@ const InterviewDisplay = {
         
         // Selection Reason - 选择理由
         props.result.interviews[activeIndex.value]?.selectionReason && h('div', { class: 'selection-reason' }, [
-          h('div', { class: 'reason-label' }, '选择理由'),
+          h('div', { class: 'reason-label' }, t('step4.selectionReason')),
           h('div', { class: 'reason-content' }, props.result.interviews[activeIndex.value].selectionReason)
         ]),
         
@@ -1504,7 +1505,7 @@ const InterviewDisplay = {
         h('div', { class: 'qa-thread' }, 
           (props.result.interviews[activeIndex.value]?.questions?.length > 0 
             ? props.result.interviews[activeIndex.value].questions 
-            : [props.result.interviews[activeIndex.value]?.question || '尚未提供采访问题']
+            : [props.result.interviews[activeIndex.value]?.question || t('step4.noQuestion')]
           ).map((question, qIdx) => {
             const interview = props.result.interviews[activeIndex.value]
             const currentPlatform = getPlatformTab(activeIndex.value, qIdx)
@@ -1517,19 +1518,19 @@ const InterviewDisplay = {
             return h('div', { class: 'qa-pair', key: qIdx }, [
               // Question Block
               h('div', { class: 'qa-question' }, [
-                h('div', { class: 'qa-badge q-badge' }, `问 ${qIdx + 1}`),
+                h('div', { class: 'qa-badge q-badge' }, t('step4.questionNumber', { n: qIdx + 1 })),
                 h('div', { class: 'qa-content' }, [
-                  h('div', { class: 'qa-sender' }, '采访者'),
+                  h('div', { class: 'qa-sender' }, t('step4.interviewer')),
                   h('div', { class: 'qa-text' }, question)
                 ])
               ]),
 
               // Answer Block
               answerText && h('div', { class: ['qa-answer', { 'answer-placeholder': isPlaceholder }] }, [
-                h('div', { class: 'qa-badge a-badge' }, `答 ${qIdx + 1}`),
+                h('div', { class: 'qa-badge a-badge' }, t('step4.answerNumber', { n: qIdx + 1 })),
                 h('div', { class: 'qa-content' }, [
                   h('div', { class: 'qa-answer-header' }, [
-                    h('div', { class: 'qa-sender' }, interview?.name || '角色'),
+                    h('div', { class: 'qa-sender' }, interview?.name || t('step4.character')),
                     // 双平台切换按钮（仅在有真实双平台回答时显示）
                     hasDualPlatform && h('div', { class: 'platform-switch' }, [
                       h('button', {
@@ -1562,7 +1563,7 @@ const InterviewDisplay = {
                   !isPlaceholder && answerText.length > 400 && h('button', {
                     class: 'expand-answer-btn',
                     onClick: () => toggleAnswer(expandKey)
-                  }, isExpanded ? '收起回答' : '展开回答')
+                  }, isExpanded ? t('step4.hideAnswer') : t('step4.showAnswer'))
                 ])
               ])
             ])
@@ -1571,7 +1572,7 @@ const InterviewDisplay = {
         
         // Key Quotes Section
         props.result.interviews[activeIndex.value]?.quotes?.length > 0 && h('div', { class: 'quotes-section' }, [
-          h('div', { class: 'quotes-header' }, '关键引述'),
+          h('div', { class: 'quotes-header' }, t('step4.keyQuotes')),
           h('div', { class: 'quotes-list' },
             props.result.interviews[activeIndex.value].quotes.slice(0, 3).map((quote, qi) => {
               const cleanedQuote = cleanQuoteText(quote)
@@ -1588,7 +1589,7 @@ const InterviewDisplay = {
 
       // Summary Section (Collapsible)
       props.result.summary && h('div', { class: 'summary-section' }, [
-        h('div', { class: 'summary-header' }, '采访摘要'),
+        h('div', { class: 'summary-header' }, t('step4.interviewSummary')),
         h('div', { 
           class: 'summary-content',
           innerHTML: renderMarkdown(props.result.summary.length > 500 ? props.result.summary.substring(0, 500) + '...' : props.result.summary)
@@ -1616,20 +1617,20 @@ const QuickSearchDisplay = {
     const formatSize = (length) => {
       if (!length) return ''
       if (length >= 1000) {
-        return `${(length / 1000).toFixed(1)} 千字符`
+        return t('step4.kChars', { n: (length / 1000).toFixed(1) })
       }
-      return `${length} 字符`
+      return t('step4.chars', { n: length })
     }
     
     return () => h('div', { class: 'quick-search-display' }, [
       // Header Section
       h('div', { class: 'quicksearch-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, '快速检索'),
+          h('div', { class: 'header-title' }, t('step4.toolQuick')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.count || props.result.facts.length),
-              h('span', { class: 'stat-label' }, '条结果')
+              h('span', { class: 'stat-label' }, t('step4.unitResults'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1736,11 +1737,11 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  if (reportError.value) return '生成中断'
-  if (readWarning.value) return '等待连接'
-  if (isComplete.value) return '已完成'
-  if (agentLogs.value.length > 0) return '正在生成'
-  return '等待开始'
+  if (reportError.value) return t('step4.statusInterrupted')
+  if (readWarning.value) return t('step4.statusWaitingConnection')
+  if (isComplete.value) return t('common.completed')
+  if (agentLogs.value.length > 0) return t('step2.generatingBadge')
+  return t('step4.statusNotStarted')
 })
 
 const totalSections = computed(() => {
@@ -1761,13 +1762,13 @@ const totalToolCalls = computed(() => {
 })
 
 const formatElapsedTime = computed(() => {
-  if (!startTime.value) return '0 秒'
+  if (!startTime.value) return t('step4.seconds', { n: 0 })
   const lastLog = agentLogs.value[agentLogs.value.length - 1]
   const elapsed = lastLog?.elapsed_seconds || 0
-  if (elapsed < 60) return `${Math.round(elapsed)} 秒`
+  if (elapsed < 60) return t('step4.seconds', { n: Math.round(elapsed) })
   const mins = Math.floor(elapsed / 60)
   const secs = Math.round(elapsed % 60)
-  return `${mins} 分 ${secs} 秒`
+  return t('step4.minutesSeconds', { mins, secs })
 })
 
 const displayLogs = computed(() => {
@@ -1796,7 +1797,7 @@ const isFinalizing = computed(() => {
 
 // 当前活跃的步骤（用于顶部显示）
 const activeStep = computed(() => {
-  if (reportError.value) return { noLabel: '!', title: '报告生成未完成', status: 'error', meta: '请查看错误说明' }
+  if (reportError.value) return { noLabel: '!', title: t('step4.reportIncomplete'), status: 'error', meta: t('step4.seeError') }
   const steps = workflowSteps.value
   // 找到当前 active 的步骤
   const active = steps.find(s => s.status === 'active')
@@ -1807,7 +1808,7 @@ const activeStep = computed(() => {
   if (doneSteps.length > 0) return doneSteps[doneSteps.length - 1]
   
   // 否则返回第一个步骤
-  return steps[0] || { noLabel: '--', title: '等待开始', status: 'todo', meta: '' }
+  return steps[0] || { noLabel: '--', title: t('step4.statusNotStarted'), status: 'todo', meta: '' }
 })
 
 const workflowSteps = computed(() => {
@@ -1817,10 +1818,10 @@ const workflowSteps = computed(() => {
   const planningStatus = isPlanningDone.value ? 'done' : (isPlanningStarted.value ? 'active' : 'todo')
   steps.push({
     key: 'planning',
-    noLabel: '序',
-    title: '规划报告大纲',
+    noLabel: t('step4.outlineMark'),
+    title: t('step4.planOutline'),
     status: planningStatus,
-    meta: planningStatus === 'active' ? '正在进行' : ''
+    meta: planningStatus === 'active' ? t('step4.inProgress') : ''
   })
 
   // Sections (if outline exists)
@@ -1836,7 +1837,7 @@ const workflowSteps = computed(() => {
       noLabel: String(idx).padStart(2, '0'),
       title: section.title,
       status,
-      meta: status === 'active' ? '正在进行' : ''
+      meta: status === 'active' ? t('step4.inProgress') : ''
     })
   })
 
@@ -1844,10 +1845,10 @@ const workflowSteps = computed(() => {
   const completeStatus = isComplete.value ? 'done' : (isFinalizing.value ? 'active' : 'todo')
   steps.push({
     key: 'complete',
-    noLabel: '终',
-    title: '报告完成',
+    noLabel: t('step4.finalMark'),
+    title: t('main.statusReportDone'),
     status: completeStatus,
-    meta: completeStatus === 'active' ? '正在整理' : ''
+    meta: completeStatus === 'active' ? t('step4.finalizing') : ''
   })
 
   return steps
@@ -1887,8 +1888,8 @@ const formatParams = (params) => {
 
 const formatResultSize = (length) => {
   if (!length) return ''
-  if (length < 1000) return `${length} 字符`
-  return `${(length / 1000).toFixed(1)} 千字符`
+  if (length < 1000) return t('step4.chars', { n: length })
+  return t('step4.kChars', { n: (length / 1000).toFixed(1) })
 }
 
 const truncateText = (text, maxLen) => {
@@ -1918,17 +1919,17 @@ const getConnectorClass = (log, idx, total) => {
 
 const getActionLabel = (action) => {
   const labels = {
-    'report_start': '报告开始生成',
-    'planning_start': '正在规划大纲',
-    'planning_complete': '大纲已完成',
-    'section_start': '开始撰写章节',
-    'section_content': '章节内容已生成',
-    'section_complete': '章节已完成',
-    'tool_call': '开始检索或采访',
-    'tool_result': '检索或采访结果',
-    'llm_response': '模型分析结果',
-    'report_complete': '报告完成',
-    'error': '执行遇到问题'
+    'report_start': t('step4.actionReportStart'),
+    'planning_start': t('step4.actionPlanningStart'),
+    'planning_complete': t('step4.actionPlanningDone'),
+    'section_start': t('step4.actionSectionStart'),
+    'section_content': t('step4.actionSectionContent'),
+    'section_complete': t('step4.actionSectionDone'),
+    'tool_call': t('step4.actionToolCall'),
+    'tool_result': t('step4.actionToolResult'),
+    'llm_response': t('step4.actionModelResponse'),
+    'report_complete': t('main.statusReportDone'),
+    'error': t('step4.actionError')
   }
   return labels[action] || action
 }
@@ -2017,7 +2018,7 @@ const applySavedReport = (report) => {
   }
   if (!startTime.value && report.created_at) startTime.value = new Date(report.created_at)
   if (report.status === 'failed') {
-    reportError.value = report.error || '报告生成已中断，请检查模型与 Zep 连接。已生成的章节仍可查看。'
+    reportError.value = report.error || t('step4.generationInterrupted')
     isComplete.value = false
     currentSectionIndex.value = null
     emit('update-status', 'error')
@@ -2047,9 +2048,9 @@ const readReportProgress = async (reportId, generation) => {
   ])
   if (disposed || generation !== pollGeneration || reportId !== props.reportId) return
   const readers = [
-    { key: 'agent', message: '暂时无法读取报告进度。', apply: (data) => applyAgentLogs(data, agentFrom) },
-    { key: 'console', message: '暂时无法读取运行日志。', apply: (data) => applyConsoleLogs(data, consoleFrom) },
-    { key: 'report', message: '暂时无法读取已保存的报告。', apply: applySavedReport }
+    { key: 'agent', message: t('step4.readProgressFailed'), apply: (data) => applyAgentLogs(data, agentFrom) },
+    { key: 'console', message: t('step4.readLogFailed'), apply: (data) => applyConsoleLogs(data, consoleFrom) },
+    { key: 'report', message: t('step4.readReportFailed'), apply: applySavedReport }
   ]
   results.forEach((result, index) => {
     const reader = readers[index]
@@ -2149,7 +2150,7 @@ watch(() => props.reportId, (newId) => {
   isComplete.value = false
   startTime.value = null
   if (newId) {
-    addLog(`正在恢复报告进度：${newId}`)
+    addLog(t('step4.logRestoring', { id: newId }))
     startPolling()
   }
 }, { immediate: true })

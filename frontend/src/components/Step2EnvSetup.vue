@@ -3,17 +3,17 @@
     <div class="scroll-container">
       <section class="preparation-state" :class="{ 'has-error': prepareError || actionError, 'has-warning': connectionWarning }" :aria-busy="isRestoring || prepareSubmitting" aria-live="polite">
         <div class="preparation-state-copy">
-          <span class="preparation-eyebrow">环境准备进度</span>
+          <span class="preparation-eyebrow">{{ $t('step2.preparationProgress') }}</span>
           <h3>{{ preparationTitle }}</h3>
           <p v-if="prepareError || actionError" role="alert">{{ prepareError || actionError }}</p>
           <p v-else>{{ preparationDescription }}</p>
-          <p v-if="prepareError">可先恢复查看最新状态，或检查模型与 Zep 连接后手动重试环境准备。</p>
-          <p v-if="connectionWarning" class="connection-warning" role="status">{{ connectionWarning }} 已有资料保留在本地，恢复连接后会继续读取进度。</p>
-          <p v-if="preparationReady && configIssue && !connectionWarning" class="connection-warning">{{ configIssue }} 请先恢复查看，确认资料完整后再进入推演。</p>
+          <p v-if="prepareError">{{ $t('step2.prepareErrorHint') }}</p>
+          <p v-if="connectionWarning" class="connection-warning" role="status">{{ $t('step2.warningKept', { warning: connectionWarning }) }}</p>
+          <p v-if="preparationReady && configIssue && !connectionWarning" class="connection-warning">{{ $t('step2.configIssueHint', { issue: configIssue }) }}</p>
         </div>
         <div class="preparation-actions">
-          <button type="button" class="preparation-btn secondary" :disabled="isRestoring || prepareSubmitting" @click="restorePreparation()">{{ isRestoring ? '正在读取…' : '恢复查看' }}</button>
-          <button v-if="canRetryPrepare" type="button" class="preparation-btn" :disabled="isRestoring || prepareSubmitting || !!connectionWarning" @click="retryPreparation">{{ prepareError ? '重试环境准备' : '开始环境准备' }}</button>
+          <button type="button" class="preparation-btn secondary" :disabled="isRestoring || prepareSubmitting" @click="restorePreparation()">{{ isRestoring ? $t('main.reading') : $t('main.restoreView') }}</button>
+          <button v-if="canRetryPrepare" type="button" class="preparation-btn" :disabled="isRestoring || prepareSubmitting || !!connectionWarning" @click="retryPreparation">{{ prepareError ? $t('step2.retryPrepare') : $t('step2.startPrepare') }}</button>
         </div>
       </section>
       <!-- Step 01: 模拟实例 -->
@@ -36,20 +36,20 @@
 
           <div v-if="simulationId" class="info-card">
             <div class="info-row">
-              <span class="info-label">项目编号</span>
+              <span class="info-label">{{ $t('step2.projectId') }}</span>
               <span class="info-value mono">{{ projectData?.project_id }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">图谱编号</span>
+              <span class="info-label">{{ $t('step2.graphId') }}</span>
               <span class="info-value mono">{{ projectData?.graph_id }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">推演编号</span>
+              <span class="info-label">{{ $t('step2.simulationId') }}</span>
               <span class="info-value mono">{{ simulationId }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">准备任务</span>
-              <span class="info-value mono">{{ taskId || (preparationReady ? '已完成' : '等待确认') }}</span>
+              <span class="info-label">{{ $t('step2.prepareTask') }}</span>
+              <span class="info-value mono">{{ taskId || (preparationReady ? $t('common.completed') : $t('step2.awaitingConfirm')) }}</span>
             </div>
           </div>
         </div>
@@ -64,7 +64,7 @@
           </div>
           <div class="step-status">
             <span v-if="phase > 1" class="badge success">{{ $t('common.completed') }}</span>
-            <span v-else-if="phase === 1" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? '准备失败' : (prepareProgress === null ? '正在准备' : `${prepareProgress}%`) }}</span>
+            <span v-else-if="phase === 1" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? $t('step2.prepareFailedBadge') : (prepareProgress === null ? $t('step2.preparingBadge') : `${prepareProgress}%`) }}</span>
             <span v-else class="badge pending">{{ $t('common.pending') }}</span>
           </div>
         </div>
@@ -103,7 +103,7 @@
                 @click="selectProfile(profile)"
               >
                 <div class="profile-header">
-                  <span class="profile-realname">{{ profile.name || profile.username || '未命名角色' }}</span>
+                  <span class="profile-realname">{{ profile.name || profile.username || $t('step2.unnamedCharacter') }}</span>
                   <span class="profile-username">@{{ profile.username || `agent_${idx}` }}</span>
                 </div>
                 <div class="profile-meta">
@@ -135,7 +135,7 @@
           </div>
           <div class="step-status">
             <span v-if="phase > 2" class="badge success">{{ $t('common.completed') }}</span>
-            <span v-else-if="phase === 2" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? '准备失败' : '正在生成' }}</span>
+            <span v-else-if="phase === 2" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? $t('step2.prepareFailedBadge') : $t('step2.generatingBadge') }}</span>
             <span v-else class="badge pending">{{ $t('common.pending') }}</span>
           </div>
         </div>
@@ -196,7 +196,7 @@
                   <!-- 卡片头部 -->
                   <div class="agent-card-header">
                     <div class="agent-identity">
-                      <span class="agent-id">角色 {{ agent.agent_id }}</span>
+                      <span class="agent-id">{{ $t('step2.characterNumber', { id: agent.agent_id }) }}</span>
                       <span class="agent-name">{{ agent.entity_name }}</span>
                     </div>
                     <div class="agent-tags">
@@ -277,7 +277,7 @@
           </div>
           <div class="step-status">
             <span v-if="phase > 3" class="badge success">{{ $t('common.completed') }}</span>
-            <span v-else-if="phase === 3" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? '准备失败' : '正在核对' }}</span>
+            <span v-else-if="phase === 3" class="badge" :class="prepareError ? 'error' : 'processing'">{{ prepareError ? $t('step2.prepareFailedBadge') : $t('step2.verifyingBadge') }}</span>
             <span v-else class="badge pending">{{ $t('common.pending') }}</span>
           </div>
         </div>
@@ -309,7 +309,7 @@
                     <div class="post-header">
                       <span class="post-role">{{ post.poster_type }}</span>
                       <span class="post-agent-info">
-                        <span class="post-id">{{ profiles[post.poster_agent_id]?.name || `角色 ${post.poster_agent_id}` }}</span>
+                        <span class="post-id">{{ profiles[post.poster_agent_id]?.name || $t('step2.characterNumber', { id: post.poster_agent_id }) }}</span>
                         <span class="post-username">@{{ getAgentUsername(post.poster_agent_id) }}</span>
                       </span>
                     </div>
@@ -330,7 +330,7 @@
             <span class="step-title">{{ $t('step2.setupComplete') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="phase >= 4" class="badge success">准备就绪</span>
+            <span v-if="phase >= 4" class="badge success">{{ $t('step2.readyBadge') }}</span>
             <span v-else class="badge pending">{{ $t('common.pending') }}</span>
           </div>
         </div>
@@ -345,7 +345,7 @@
                 <span class="section-title">{{ $t('step2.roundsConfig') }}</span>
                 <span class="section-desc">{{ $t('step2.roundsConfigDesc', { hours: simulationConfig?.time_config?.total_simulation_hours || '-', minutesPerRound: simulationConfig?.time_config?.minutes_per_round || '-' }) }}</span>
               </div>
-              <button type="button" class="switch-control" :class="{ checked: useCustomRounds }" role="switch" :aria-checked="useCustomRounds" aria-label="自定义推演轮数" @click="useCustomRounds = !useCustomRounds">
+              <button type="button" class="switch-control" :class="{ checked: useCustomRounds }" role="switch" :aria-checked="useCustomRounds" :aria-label="$t('step2.customRoundsLabel')" @click="useCustomRounds = !useCustomRounds">
                 <span class="switch-track" aria-hidden="true"></span>
                 <span class="switch-label">{{ $t('step2.customToggle') }}</span>
               </button>
@@ -355,11 +355,11 @@
               <div v-if="useCustomRounds" class="rounds-content custom" key="custom">
                 <div class="slider-display">
                   <div class="slider-main-value">
-                    <input type="number" class="val-num rounds-number" v-model.number="customMaxRounds" min="1" :max="autoGeneratedRounds" step="1" aria-label="推演轮数" :aria-invalid="!roundsValid" aria-describedby="rounds-guidance" @blur="normalizeRounds">
+                    <input type="number" class="val-num rounds-number" v-model.number="customMaxRounds" min="1" :max="autoGeneratedRounds" step="1" :aria-label="$t('step2.roundsLabel')" :aria-invalid="!roundsValid" aria-describedby="rounds-guidance" @blur="normalizeRounds">
                     <span class="val-unit">{{ $t('step2.roundsUnit') }}</span>
                   </div>
                   <div class="slider-meta-info">
-                    <span id="rounds-guidance">先用 {{ recommendedRounds }} 轮验证</span>
+                    <span id="rounds-guidance">{{ $t('step2.tryRoundsFirst', { count: recommendedRounds }) }}</span>
                   </div>
                 </div>
 
@@ -370,7 +370,7 @@
                     min="1" 
                     :max="autoGeneratedRounds"
                     step="1"
-                    aria-label="拖动设置推演轮数"
+                    :aria-label="$t('step2.roundsSliderLabel')"
                     class="minimal-slider"
                     :style="{ '--percent': roundsSliderPercent + '%' }"
                   />
@@ -380,7 +380,7 @@
                       class="mark-recommend" 
                       :class="{ active: customMaxRounds === recommendedRounds }"
                       @click="customMaxRounds = recommendedRounds"
-                    >建议先试 {{ recommendedRounds }} 轮</button>
+                    >{{ $t('step2.suggestRounds', { count: recommendedRounds }) }}</button>
                     <span>{{ autoGeneratedRounds }}</span>
                   </div>
                 </div>
@@ -399,17 +399,17 @@
                           <circle cx="12" cy="12" r="10"></circle>
                           <polyline points="12 6 12 12 16 14"></polyline>
                         </svg>
-                        按生成的时间配置完成全部轮次
+                        {{ $t('step2.allRoundsBySchedule') }}
                       </span>
                     </div>
                     <div class="auto-desc">
-                      <button type="button" class="highlight-tip" @click="useCustomRounds = true">改为少量轮次，先验证效果 ➝</button>
+                      <button type="button" class="highlight-tip" @click="useCustomRounds = true">{{ $t('step2.useFewerRounds') }}</button>
                     </div>
                   </div>
                 </div>
               </div>
             </Transition>
-            <p v-if="useCustomRounds && !roundsValid" class="rounds-error" role="status">请输入 1 到 {{ autoGeneratedRounds }} 之间的整数轮数。</p>
+            <p v-if="useCustomRounds && !roundsValid" class="rounds-error" role="status">{{ $t('step2.roundsRangeError', { max: autoGeneratedRounds }) }}</p>
           </div>
 
           <div v-if="simulationConfig && autoGeneratedRounds" class="run-settings">
@@ -464,7 +464,7 @@
             </div>
             <span class="modal-profession">{{ selectedProfile.profession }}</span>
           </div>
-          <button class="close-btn" aria-label="关闭角色详情" @click="selectedProfile = null">×</button>
+          <button class="close-btn" :aria-label="$t('step2.closeProfile')" @click="selectedProfile = null">×</button>
         </div>
         
         <div class="modal-body">
@@ -542,8 +542,8 @@
     <!-- Bottom Info / Logs -->
     <div class="system-logs">
       <div class="log-header">
-        <span class="log-title">准备记录</span>
-        <span class="log-id">{{ simulationId || '尚未创建推演' }}</span>
+        <span class="log-title">{{ $t('step2.prepareLog') }}</span>
+        <span class="log-id">{{ simulationId || $t('step2.noSimulationYet') }}</span>
       </div>
       <div class="log-content" ref="logContent">
         <div class="log-line" v-for="(log, idx) in systemLogs" :key="idx">
@@ -557,6 +557,7 @@
 
 <script setup>
 import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   prepareSimulation,
   getSimulation,
@@ -573,6 +574,7 @@ const props = defineProps({
   systemLogs: Array
 })
 const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status'])
+const { t } = useI18n()
 
 const phase = ref(0)
 const taskId = ref(null)
@@ -662,38 +664,38 @@ watch(() => {
 const connectionWarning = computed(() => Object.values(readErrors).filter(Boolean).join(' '))
 const configIssue = computed(() => {
   const config = simulationConfig.value
-  if (!config) return '尚未读到完整的环境配置。'
-  if (!autoGeneratedRounds.value) return '环境中的时间配置不完整。'
-  if (!Array.isArray(config.agent_configs) || !config.agent_configs.length) return '角色活动配置尚未齐全。'
-  if (profiles.value.length < config.agent_configs.length) return '角色资料尚未全部读取完成。'
-  if (!Array.isArray(config.event_config?.initial_posts) || !Array.isArray(config.event_config?.hot_topics)) return '初始事件配置尚未齐全。'
+  if (!config) return t('step2.configNotRead')
+  if (!autoGeneratedRounds.value) return t('step2.timeConfigIncomplete')
+  if (!Array.isArray(config.agent_configs) || !config.agent_configs.length) return t('step2.agentConfigIncomplete')
+  if (profiles.value.length < config.agent_configs.length) return t('step2.profilesIncomplete')
+  if (!Array.isArray(config.event_config?.initial_posts) || !Array.isArray(config.event_config?.hot_topics)) return t('step2.eventConfigIncomplete')
   return ''
 })
 const canStartSimulation = computed(() => preparationReady.value && !configIssue.value && !prepareError.value && !actionError.value && !connectionWarning.value && !isRestoring.value && !prepareSubmitting.value && requestsValid.value && (!useCustomRounds.value || roundsValid.value))
 const canRetryPrepare = computed(() => !!prepareError.value || preparationStatus.value === 'created')
 const preparationTitle = computed(() => {
-  if (prepareSubmitting.value) return '正在提交环境准备'
-  if (prepareError.value) return '环境准备未完成'
-  if (actionError.value) return '暂时无法开始准备'
-  if (connectionWarning.value) return '连接暂时中断'
-  if (preparationReady.value && !configIssue.value) return '环境已就绪，可以选择推演轮数和平台'
-  if (preparationReady.value) return '正在核对已保存的准备结果'
-  if (preparationStatus.value === 'created') return '环境尚未开始准备'
-  if (preparationStatus.value === 'preparing') return phase.value >= 3 ? '正在完成环境准备' : phase.value >= 2 ? '正在生成双平台配置' : '正在生成角色资料'
-  return '正在读取已保存的准备状态'
+  if (prepareSubmitting.value) return t('step2.titleSubmitting')
+  if (prepareError.value) return t('step2.titleFailed')
+  if (actionError.value) return t('step2.titleCannotStart')
+  if (connectionWarning.value) return t('step2.titleDisconnected')
+  if (preparationReady.value && !configIssue.value) return t('step2.titleReady')
+  if (preparationReady.value) return t('step2.titleVerifying')
+  if (preparationStatus.value === 'created') return t('step2.titleNotStarted')
+  if (preparationStatus.value === 'preparing') return phase.value >= 3 ? t('step2.titleFinishing') : phase.value >= 2 ? t('step2.titleGeneratingConfig') : t('step2.titleGeneratingProfiles')
+  return t('step2.titleLoading')
 })
 const preparationDescription = computed(() => {
-  if (prepareSubmitting.value) return '这一步需要读取图谱并准备角色，请稍候。离开或刷新页面后，可重新打开这条记录查看进度。'
-  if (prepareError.value) return '已有资料已保留，可以先恢复查看，或明确重试环境准备。'
-  if (preparationReady.value && !configIssue.value) return '建议先进行少量轮次，验证角色表现与整体流程，再选择完整推演。'
-  if (preparationReady.value) return '正在读取已有角色、时间安排与初始事件，资料齐全后将开放下一步。'
-  if (preparationStatus.value === 'created') return '点击开始环境准备后，会调用当前配置的模型生成角色与推演环境。'
-  if (preparationStatus.value === 'preparing') return `${prepareProgress.value === null ? '' : `已完成 ${prepareProgress.value}%。`}准备正在后台执行，本页会继续读取进度；刷新页面不会重新提交。`
-  if (preparationStatus.value === 'unknown') return '暂时无法确认准备进度。请恢复查看；本页不会自动重新提交任务。'
-  return '先确认已有任务和结果，再继续当前流程。'
+  if (prepareSubmitting.value) return t('step2.descSubmitting')
+  if (prepareError.value) return t('step2.descFailed')
+  if (preparationReady.value && !configIssue.value) return t('step2.descReady')
+  if (preparationReady.value) return t('step2.descVerifying')
+  if (preparationStatus.value === 'created') return t('step2.descNotStarted')
+  if (preparationStatus.value === 'preparing') return prepareProgress.value === null ? t('step2.descRunning') : t('step2.descRunningWithPercent', { percent: prepareProgress.value })
+  if (preparationStatus.value === 'unknown') return t('step2.descUnknown')
+  return t('step2.descDefault')
 })
 const totalTopicsCount = computed(() => profiles.value.reduce((sum, profile) => sum + (profile.interested_topics?.length || 0), 0))
-const stanceLabel = (stance) => ({ supportive: '支持', opposing: '反对', neutral: '中立', observer: '观察' }[stance] || stance || '未设置')
+const stanceLabel = (stance) => ({ supportive: t('step2.stanceSupportive'), opposing: t('step2.stanceOpposing'), neutral: t('step2.stanceNeutral'), observer: t('step2.stanceObserver') }[stance] || stance || t('step2.stanceUnset'))
 const getAgentUsername = (agentId) => profiles.value[agentId]?.username || `agent_${agentId}`
 const selectProfile = (profile) => { selectedProfile.value = profile }
 const addLog = (message) => { if (!disposed) emit('add-log', message) }
@@ -710,16 +712,16 @@ const stopPolling = () => {
 const isCurrent = (token) => !disposed && token === revision
 const unwrap = (response) => {
   if (response?.success && response.data) return response.data
-  const error = new Error(response?.error || response?.message || '暂时无法读取准备状态')
+  const error = new Error(response?.error || response?.message || t('step2.readStateFailed'))
   error.isServerRejection = true
   throw error
 }
 const handlePrepareFailure = (message) => {
   preparationReady.value = false
   preparationStatus.value = 'failed'
-  prepareError.value = message || '环境准备已中断。已有资料保留在本地，请检查模型与 Zep 连接后重试。'
+  prepareError.value = message || t('step2.prepareInterrupted')
   phase.value = Math.max(1, Math.min(phase.value, 3))
-  logOnce(`环境准备未完成：${prepareError.value}`)
+  logOnce(t('step2.logPrepareFailed', { error: prepareError.value }))
   emit('update-status', 'error')
 }
 const updateProgress = (data) => {
@@ -733,7 +735,7 @@ const updateProgress = (data) => {
   if (/copying_scripts|准备模拟脚本|完成准备/.test(stage)) phase.value = 3
   else if (/generating_config|生成模拟配置|生成.*配置/.test(stage)) phase.value = 2
   else if (/generating_profiles|生成人设|生成.*角色|生成Agent/.test(stage)) phase.value = 1
-  if (detail?.item_description) logOnce(`${detail.current_stage_name || '环境准备'}：${detail.item_description}`)
+  if (detail?.item_description) logOnce(t('step2.stageDetail', { stage: detail.current_stage_name || t('step2.stageFallback'), detail: detail.item_description }))
   else if (data.message) logOnce(data.message)
 }
 
@@ -754,10 +756,10 @@ const readPreparedData = async (simulationId, token) => {
     if (data.total_expected) expectedTotal.value = data.total_expected
     if (profiles.value.length !== lastLoggedProfileCount) {
       lastLoggedProfileCount = profiles.value.length
-      addLog(`已读取 ${profiles.value.length}${expectedTotal.value ? ` / ${expectedTotal.value}` : ''} 位角色资料。`)
+      addLog(t('step2.logProfilesLoaded', { count: `${profiles.value.length}${expectedTotal.value ? ` / ${expectedTotal.value}` : ''}` }))
     }
   } catch {
-    readErrors.profiles = '暂时无法读取角色资料。'
+    readErrors.profiles = t('step2.readProfilesFailed')
   }
   try {
     if (configResult.status === 'rejected') throw configResult.reason
@@ -770,7 +772,7 @@ const readPreparedData = async (simulationId, token) => {
       else if (data.profiles_generated || data.generation_stage === 'generating_config') phase.value = 2
     }
   } catch {
-    readErrors.config = '暂时无法读取环境配置。'
+    readErrors.config = t('step2.readConfigFailed')
   }
 }
 
@@ -783,7 +785,7 @@ const submitPreparation = async (simulationId, token) => {
   prepareProgress.value = null
   taskId.value = null
   emit('update-status', 'processing')
-  addLog('开始准备推演环境。')
+  addLog(t('step2.logStartPrepare'))
   try {
     const data = unwrap(await prepareSimulation({
       simulation_id: simulationId,
@@ -795,16 +797,16 @@ const submitPreparation = async (simulationId, token) => {
     if (data.task_id) taskId.value = data.task_id
     if (data.expected_entities_count) expectedTotal.value = data.expected_entities_count
     preparationStatus.value = 'preparing'
-    logOnce(data.already_prepared ? '发现已有准备结果，正在恢复读取。' : '准备请求已接受，正在读取后台进度。')
+    logOnce(data.already_prepared ? t('step2.logFoundExisting') : t('step2.logAccepted'))
     return true
   } catch (error) {
     if (!isCurrent(token)) return false
     if (error.response || error.isServerRejection) {
-      actionError.value = error.message || '准备请求未被接受，请检查连接配置后重试。'
+      actionError.value = error.message || t('step2.requestRejected')
       logOnce(actionError.value)
     } else {
       // A lost response does not prove the server rejected or failed the task.
-      readErrors.state = '尚未确认准备请求的结果，正在重新读取已保存的进度。'
+      readErrors.state = t('step2.requestUnconfirmed')
     }
     return true
   } finally {
@@ -836,7 +838,7 @@ const readPreparation = async (simulationId, token, options) => {
     if (!configIssue.value && !connectionWarning.value) {
       phase.value = 4
       prepareProgress.value = 100
-      logOnce('已恢复完整的环境配置，可以选择轮数并进入推演。')
+      logOnce(t('step2.logRestored'))
       emit('update-status', 'completed')
       return false
     }
@@ -889,7 +891,7 @@ const restorePreparation = async (options = {}) => {
   } catch {
     if (!isCurrent(token)) return
     // Read errors never set the task to failed and never resubmit preparation.
-    readErrors.state = '暂时无法读取后台进度。'
+    readErrors.state = t('step2.readProgressFailed')
     shouldPoll = true
   } finally {
     if (isCurrent(token)) {
@@ -907,7 +909,7 @@ const handleStartSimulation = () => {
     maxRequests: maxRequests.value === '' ? null : Number(maxRequests.value),
     autoReport: autoReport.value
   }
-  addLog(`准备进入推演，共 ${useCustomRounds.value ? customMaxRounds.value : autoGeneratedRounds.value} 轮。`)
+  addLog(t('step2.logEnterSimulation', { count: useCustomRounds.value ? customMaxRounds.value : autoGeneratedRounds.value }))
   emit('next-step', params)
 }
 
@@ -940,7 +942,7 @@ watch(() => props.simulationId, (simulationId) => {
   lastLoggedMessage = ''
   lastLoggedProfileCount = 0
   if (simulationId) restorePreparation({ allowInitialPrepare: true })
-  else actionError.value = '尚未找到推演记录，请返回图谱页面继续。'
+  else actionError.value = t('step2.noSimulationRecord')
 }, { immediate: true })
 onUnmounted(() => {
   disposed = true
