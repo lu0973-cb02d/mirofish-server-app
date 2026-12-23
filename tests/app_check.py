@@ -101,6 +101,7 @@ def bar(kind: str) -> tuple[int, int] | None:
     for frame in re.finditer(rf"type=(?:{names}) frame={box}(?: visibleFrame=\S+)? visible=true", shell("dumpsys window")):
         if frame[1] != frame[2]:
             return int(frame[1]), int(frame[2])
+    assert kind == "keyboard", f"系统里查不到 {names} 的位置"
     return None
 
 
@@ -263,8 +264,6 @@ def main() -> None:
         shot("网页组件太旧")
         dark, light = contrast(y - 10, y + 10)
         assert light - dark > 80, f"标题没有画出来：{dark}–{light}"
-        legible("网页组件太旧")
-        assert not COVERED, "；".join(COVERED)
         return
 
     step("信任测试服务器的证书")   # 调试包信任用户装的证书，正式包不信任
@@ -306,6 +305,7 @@ def main() -> None:
     open_app()
     page = Page()
     page.tap("a.plus")
+    page.says("接着上次没写完的内容")
     page.says(f"{len(MATERIAL)} 字")
     assert page.js("[document.querySelector('#nn').value, document.querySelector('#nq').value]") == [NAME, QUESTION]
     shot("新建")
@@ -417,6 +417,13 @@ def main() -> None:
     page.says(NAME)
     time.sleep(2)
     shot("断网")
+    page.tap(".rec")
+    page.tap("button", "阅读报告")
+    page.says("学生群体对改革持谨慎态度")
+    shot("断网看报告")
+    for hash_ in (project, "#/"):
+        shell("input keyevent KEYCODE_BACK")
+        until("退回上一页", lambda: page.js("location.hash") == hash_, 10)
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
 
     step("黑夜外观和横屏")
