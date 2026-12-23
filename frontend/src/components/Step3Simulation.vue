@@ -9,7 +9,7 @@
             <svg class="platform-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
             </svg>
-            <span class="platform-name">信息广场</span>
+            <span class="platform-name">{{ $t('step3.feedPlatform') }}</span>
             <span v-if="runStatus.twitter_completed" class="status-badge">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12"></polyline>
@@ -18,21 +18,21 @@
           </div>
           <div class="platform-stats">
             <span class="stat">
-              <span class="stat-label">轮次</span>
+              <span class="stat-label">{{ $t('step3.roundLabel') }}</span>
               <span class="stat-value mono">{{ runStatus.twitter_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || settings.maxRounds || '-' }}</span></span>
             </span>
             <span class="stat">
-              <span class="stat-label">模拟时间</span>
+              <span class="stat-label">{{ $t('step3.simTime') }}</span>
               <span class="stat-value mono">{{ twitterElapsedTime }}</span>
             </span>
             <span class="stat">
-              <span class="stat-label">行动</span>
+              <span class="stat-label">{{ $t('step3.actionsLabel') }}</span>
               <span class="stat-value mono">{{ runStatus.twitter_actions_count || 0 }}</span>
             </span>
           </div>
           <!-- 可用动作提示 -->
           <div class="actions-tooltip">
-            <div class="tooltip-title">可用行动</div>
+            <div class="tooltip-title">{{ $t('step3.availableActions') }}</div>
             <div class="tooltip-actions">
               <span class="tooltip-action">POST</span>
               <span class="tooltip-action">LIKE</span>
@@ -50,7 +50,7 @@
             <svg class="platform-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
             </svg>
-            <span class="platform-name">话题社区</span>
+            <span class="platform-name">{{ $t('step3.communityPlatform') }}</span>
             <span v-if="runStatus.reddit_completed" class="status-badge">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3">
                 <polyline points="20 6 9 17 4 12"></polyline>
@@ -59,21 +59,21 @@
           </div>
           <div class="platform-stats">
             <span class="stat">
-              <span class="stat-label">轮次</span>
+              <span class="stat-label">{{ $t('step3.roundLabel') }}</span>
               <span class="stat-value mono">{{ runStatus.reddit_current_round || 0 }}<span class="stat-total">/{{ runStatus.total_rounds || settings.maxRounds || '-' }}</span></span>
             </span>
             <span class="stat">
-              <span class="stat-label">模拟时间</span>
+              <span class="stat-label">{{ $t('step3.simTime') }}</span>
               <span class="stat-value mono">{{ redditElapsedTime }}</span>
             </span>
             <span class="stat">
-              <span class="stat-label">行动</span>
+              <span class="stat-label">{{ $t('step3.actionsLabel') }}</span>
               <span class="stat-value mono">{{ runStatus.reddit_actions_count || 0 }}</span>
             </span>
           </div>
           <!-- 可用动作提示 -->
           <div class="actions-tooltip">
-            <div class="tooltip-title">可用行动</div>
+            <div class="tooltip-title">{{ $t('step3.availableActions') }}</div>
             <div class="tooltip-actions">
               <span class="tooltip-action">POST</span>
               <span class="tooltip-action">COMMENT</span>
@@ -93,7 +93,7 @@
       <div class="action-controls">
         <button v-if="actionError && !isActive(status) && !canRerun(status)" class="action-btn" @click="start(settings, false)" :disabled="isStarting">{{ $t('step3.retryStart') }}</button>
         <button v-if="canRerun(status)" class="action-btn" @click="requestRerun" :disabled="isStarting">{{ $t('step3.rerun') }}</button>
-        <button v-if="canStop(status)" class="action-btn" @click="requestStop" :disabled="isStopping">{{ isStopping ? '正在结束…' : '结束推演' }}</button>
+        <button v-if="canStop(status)" class="action-btn" @click="requestStop" :disabled="isStopping">{{ isStopping ? $t('step3.ending') : $t('step3.endSimulation') }}</button>
         <button v-if="status === 'stopping'" class="action-btn" @click="hurryStop" :disabled="isHurrying">{{ $t('step3.hurryStop') }}</button>
         <button 
           class="action-btn primary"
@@ -110,7 +110,7 @@
     <div class="run-notice" :class="{ failure: actionError || connectionError || status === 'failed' || (status === 'stopped' && runStatus.error) }" role="status">
       <span v-if="actionError || connectionError">{{ actionError || connectionError }}</span>
       <span v-else>{{ isStarting ? $t('step3.statusStarting') : runStatusText(runStatus, $t) }}</span>
-      <button v-if="connectionError" class="notice-retry" @click="load(true)">重新连接</button>
+      <button v-if="connectionError" class="notice-retry" @click="load(true)">{{ $t('step3.reconnect') }}</button>
     </div>
     <div v-if="notices.length" class="run-hints" role="status">
       <p v-for="(line, idx) in notices" :key="idx">{{ line }}</p>
@@ -127,7 +127,7 @@
       <!-- Timeline Header -->
       <div class="timeline-header" v-if="allActions.length > 0">
         <div class="timeline-stats">
-          <span class="total-count">行动记录： <span class="mono">{{ allActions.length }}</span></span>
+          <span class="total-count">{{ $t('step3.actionRecords') }} <span class="mono">{{ allActions.length }}</span></span>
           <span class="platform-breakdown">
             <span v-if="platforms.includes('twitter')" class="breakdown-item twitter">
               <svg class="mini-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
@@ -283,7 +283,7 @@
 
         <div v-if="allActions.length === 0" class="waiting-state">
           <div v-if="!canRerun(status)" class="pulse-ring"></div>
-          <span>{{ canRerun(status) ? $t('step3.noActions') : '正在等待角色行动，首次启动需要加载推演环境…' }}</span>
+          <span>{{ canRerun(status) ? $t('step3.noActions') : $t('step3.waitingFirstAction') }}</span>
         </div>
       </div>
     </div>
@@ -291,7 +291,7 @@
     <!-- Bottom Info / Logs -->
     <div class="system-logs">
       <div class="log-header">
-        <span class="log-title">推演运行记录</span>
+        <span class="log-title">{{ $t('step3.runLog') }}</span>
         <span class="log-id">{{ simulationId || 'NO_SIMULATION' }}</span>
       </div>
       <div class="log-content" ref="logContent">
@@ -471,7 +471,7 @@ const sendStop = async (busy) => {
 }
 
 const requestStop = () => {
-  if (window.confirm('结束当前推演并保存已产生的记录？实时采访环境会关闭。')) sendStop(isStopping)
+  if (window.confirm(t('step3.confirmStop'))) sendStop(isStopping)
 }
 const hurryStop = () => sendStop(isHurrying)
 
@@ -558,7 +558,7 @@ const fetchRunStatus = async () => {
     if (current === generation && res.data) applyStatus(res.data)
   } catch (err) {
     if (current !== generation) return
-    connectionError.value = '暂时无法获取进度，后台任务可能仍在运行。恢复连接后继续查看，请不要重复启动。'
+    connectionError.value = t('step3.progressUnavailable')
     console.warn('获取运行状态失败:', err)
   }
 }
@@ -722,7 +722,7 @@ const load = async (autoStart) => {
     applyStatus(data)
     if (isActive(data.runner_status)) await fetchRunStatusDetail()
   } catch {
-    connectionError.value = '连接未恢复。请回工作台检查引擎状态；本次记录未被清空。'
+    connectionError.value = t('step3.stillDisconnected')
   }
 }
 
