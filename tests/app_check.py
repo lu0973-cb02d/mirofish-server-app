@@ -528,7 +528,7 @@ if __name__ == "__main__":
         try:
             main(project)
             break
-        except BaseException:
+        except BaseException as cause:
             log = shell("logcat -d", fails=True).splitlines()
             print("\n".join([l for l in log if re.search(r"Capacitor|chromium|mirofish|WM-|FATAL|AndroidRuntime: +at ", l)
                              and "Handling local request" not in l][-200:]), flush=True)
@@ -536,8 +536,10 @@ if __name__ == "__main__":
                 shot("失败时")
             except AssertionError as error:
                 print(error, flush=True)
-            if project != "教务改革" or not taken_along(log):
+            offline = "device offline" in str(cause)
+            if project != "教务改革" or not (offline or taken_along(log)):
                 raise
-            print("\n谷歌服务重启时系统连带结束了 App，从头再来一次", flush=True)
+            print("\n" + ("和模拟器的连接断了一下" if offline else "谷歌服务重启时系统连带结束了 App") + "，从头再来一次", flush=True)
+            adb("wait-for-device")
             shell(f"pm clear {APP}; logcat -c; settings put system user_rotation 0")
             COVERED.clear()
