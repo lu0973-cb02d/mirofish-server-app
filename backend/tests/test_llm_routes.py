@@ -1,7 +1,6 @@
 """Each kind of work reaches its own model order on the Studio's local model router."""
 
 import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
@@ -46,8 +45,8 @@ def test_backend_features_pick_their_kind_of_work(routed, monkeypatch):
     from app.services import report_agent, zep_tools
 
     assert OntologyGenerator().llm_client.base_url.endswith("/r/graph/v1")
-    assert OasisProfileGenerator().base_url.endswith("/r/prep/v1")
-    assert SimulationConfigGenerator().base_url.endswith("/r/prep/v1")
+    assert OasisProfileGenerator().llm.base_url.endswith("/r/prep/v1")
+    assert SimulationConfigGenerator().llm.base_url.endswith("/r/prep/v1")
 
     class FakeTools:
         def __init__(self, llm_client=None):

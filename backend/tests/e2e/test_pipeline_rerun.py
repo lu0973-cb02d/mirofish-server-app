@@ -86,8 +86,8 @@ def test_one_platform_needs_only_its_own_personas(pipeline, ready):
 
 @pytest.mark.parametrize("options, message", [
     ({"platform": "weibo"}, "weibo"), ({"max_rounds": 0}, ""), ({"max_rounds": "abc"}, ""), ({"max_rounds": True}, ""),
-    ({"max_requests": -5}, "上限"), ({"force": "yes"}, "JSON boolean"), ({"auto_report": 1}, "JSON boolean"),
-    ({"enable_graph_memory_update": "false"}, "JSON boolean"),
+    ({"max_requests": -5}, "上限"), ({"force": "yes"}, "布尔值"), ({"auto_report": 1}, "布尔值"),
+    ({"enable_graph_memory_update": "false"}, "布尔值"),
 ])
 def test_bad_options_are_refused_before_anything_starts(pipeline, ready, options, message):
     response = pipeline.client.post("/api/simulation/start", json={"simulation_id": ready["simulation_id"], **options})
@@ -102,7 +102,7 @@ def test_the_estimate_follows_platforms_and_rounds(pipeline, ready):
     assert 0 < one["low"] <= one["high"] < both["high"]
     assert short["rounds"] == 2 and short["high"] < both["high"]
     assert pipeline.client.get(path, query_string={"max_rounds": "x"}).status_code == 400
-    assert pipeline.client.get("/api/simulation/sim_unknown/estimate").status_code == 400
+    assert pipeline.client.get("/api/simulation/sim_unknown/estimate").status_code == 404
 
 
 def test_the_run_can_go_straight_into_its_report(pipeline, ready):

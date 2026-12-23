@@ -6,6 +6,8 @@ from typing import Any, Dict, Optional
 
 from ..models.project import ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
+from ..utils.errors import Refused
+from ..utils.failures import explain_failure
 from ..utils.locale import get_locale, set_locale, t
 from ..utils.logger import get_logger
 from ..utils.zep_lifecycle import graph_lifecycle_lock, register_graph_reader, unregister_graph_reader
@@ -15,14 +17,6 @@ from .simulation_runner import ACTIVE_STATUSES, RunnerStatus, SimulationRunner
 from .zep_graph_memory_updater import ZepGraphMemoryManager
 
 logger = get_logger("mirofish.report_jobs")
-
-
-class ReportRefused(Exception):
-    """The report cannot start now. The message tells the user why."""
-
-    def __init__(self, message: str, status: int = 409, **details: Any):
-        super().__init__(message)
-        self.status, self.details = status, details
 
 
 def active_report_task(simulation_id: str) -> Optional[Dict[str, Any]]:
@@ -39,12 +33,12 @@ def start_report(simulation_id: str, force: bool = False) -> Dict[str, Any]:
     """
     simulation = SimulationManager().get_simulation(simulation_id)
     if simulation is None:
-        raise ReportRefused(t("api.simulationNotFound", id=simulation_id), 404)
+        raise Refused(t("api.simulationNotFound", id=simulation_id), 404)
     project = ProjectManager.get_project(simulation.project_id)
     if project is None:
-        raise ReportRefused(t("api.projectNotFound", id=simulation.project_id), 404)
+        raise Refused(t("api.projectNotFound", id=simulation.project_id), 404)
     if not project.graph_id:
-        raise ReportRefused(t("api.missingGraphIdEnsure"), 400)
+        raise Refused(t("api.missingGraphIdEnsure"), 400)
     # Deleting the graph and starting a simulation take the same lock. What is checked here
     # stays true until the report is registered as a reader of the graph.
     with graph_lifecycle_lock(project.graph_id):
@@ -55,20 +49,20 @@ def _start_locked(simulation_id: str, graph_id: str, force: bool) -> Dict[str, A
     simulation = SimulationManager().get_simulation(simulation_id)
     project = ProjectManager.get_project(simulation.project_id) if simulation else None
     if project is None or project.graph_id != graph_id:
-        raise ReportRefused("项目的图谱刚刚变了，请刷新后再试。")
+        raise Refused("项目的图谱刚刚变了，请刷新后再试。")
     if project.status != ProjectStatus.GRAPH_COMPLETED:
-        raise ReportRefused("项目的图谱还没有建好，暂时不能写报告。")
+        raise Refused("项目的图谱还没有建好，暂时不能写报告。")
     if simulation.graph_id and simulation.graph_id != graph_id:
-        raise ReportRefused("图谱在推演之后重建过，请重新准备环境并推演，再写报告。")
+        raise Refused("图谱在推演之后重建过，请重新准备环境并推演，再写报告。")
     if not project.simulation_requirement:
-        raise ReportRefused(t("api.missingSimRequirement"), 400)
+        raise Refused(t("api.missingSimRequirement"), 400)
 
     run = SimulationRunner.get_run_state(simulation_id)
     writing_graph = ZepGraphMemoryManager.get_updater(simulation_id) is not None
     if writing_graph or (run is not None and run.runner_status in ACTIVE_STATUSES):
-        raise ReportRefused("推演还在进行，或者正在整理图谱。等它结束后再写报告。", ingestion_pending=writing_graph)
+        raise Refused("推演还在进行，或者正在整理图谱。等它结束后再写报告。", ingestion_pending=writing_graph)
     if run is None or run.runner_status not in (RunnerStatus.COMPLETED, RunnerStatus.STOPPED):
-        raise ReportRefused("这场推演没有可用的记录，请重新推演后再写报告。")
+        raise Refused("这场推演没有可用的记录，请重新推演后再写报告。")
 
     # The reply to an earlier request may have been lost: hand out the running task again.
     active = active_report_task(simulation_id)
@@ -115,6 +109,6 @@ def _write(task_id: str, report_id: str, simulation_id: str, graph_id: str, requ
             tasks.fail_task(task_id, report.error or t("api.reportGenerateFailed"))
     except Exception as error:
         logger.exception("报告生成失败: %s", report_id)
-        tasks.fail_task(task_id, str(error))
+        tasks.fail_task(task_id, explain_failure(error))
     finally:
         unregister_graph_reader(graph_id, report_id)

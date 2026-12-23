@@ -4,11 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.api import graph as graph_api
 from app.models.project import ProjectStatus
+from app.services import graph_jobs
 from app.services import report_jobs as jobs
 from app.services.report_agent import ReportStatus
 from app.services.simulation_runner import RunnerStatus
+from app.utils.errors import Refused
 from app.utils.zep_lifecycle import get_graph_readers, unregister_graph_reader
 
 
@@ -57,7 +58,7 @@ def case(monkeypatch):
 @pytest.mark.parametrize("status", [RunnerStatus.RUNNING, RunnerStatus.STOPPING, RunnerStatus.COMPLETED])
 def test_a_report_waits_until_the_run_is_in_the_graph(case, status, report):
     case.run.runner_status, case.updater, case.report = status, object(), report
-    with pytest.raises(jobs.ReportRefused) as refused:
+    with pytest.raises(Refused) as refused:
         jobs.start_report("sim-1")
     assert refused.value.status == 409 and refused.value.details == {"ingestion_pending": True}
     assert not case.parked
@@ -72,7 +73,7 @@ def test_a_report_waits_until_the_run_is_in_the_graph(case, status, report):
 ])
 def test_a_report_needs_records_and_their_graph(case, change, message):
     setattr(case, *change)
-    with pytest.raises(jobs.ReportRefused, match=message):
+    with pytest.raises(Refused, match=message):
         jobs.start_report("sim-1")
     assert get_graph_readers("graph-1") == []
 
@@ -83,13 +84,14 @@ def test_a_stopped_run_can_be_reported_on(case):
 
 
 def test_the_graph_cannot_be_deleted_while_a_report_reads_it(case, monkeypatch):
-    monkeypatch.setattr(graph_api.ZepGraphMemoryManager, "get_simulation_ids_for_graph", lambda _id: [])
-    monkeypatch.setattr(graph_api, "SimulationManager", lambda: SimpleNamespace(list_simulations=lambda: []))
+    monkeypatch.setattr(graph_jobs, "active_preparation", lambda **_owner: None)
+    monkeypatch.setattr(graph_jobs, "SimulationManager", lambda: SimpleNamespace(list_simulations=lambda _project: []))
+    case.project.project_id = "proj-1"
 
     report_id = jobs.start_report("sim-1")["report_id"]
     assert get_graph_readers("graph-1") == [report_id]
-    with pytest.raises(graph_api.GraphInUseError, match=f"report:{report_id}"):
-        graph_api._delete_cloud_graph_if_present("graph-1")
+    with pytest.raises(Refused, match="正在写报告"):
+        graph_jobs.reset_graph("proj-1")
 
     case.parked[0]()  # the report is written
     assert case.written == [report_id] and get_graph_readers("graph-1") == []

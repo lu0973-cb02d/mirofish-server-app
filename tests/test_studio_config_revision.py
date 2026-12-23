@@ -203,9 +203,12 @@ def backend_case(selected, monkeypatch):
     children = {
         "config": {"Config": config},
         "utils.logger": {"setup_logger": lambda *_: logger, "get_logger": lambda *_: logger},
+        "utils.errors": {"Refused": type("FixtureRefused", (Exception,), {})},
+        "utils.failures": {"explain_failure": str},
         "models.task": {"TaskManager": lambda: types.SimpleNamespace(list_tasks=lambda: tasks)},
         "services.simulation_runner": {"SimulationRunner": runner, "RunnerStatus": types.SimpleNamespace()},
         "services.report_agent": {"ReportManager": types.SimpleNamespace(fail_interrupted=lambda: [])},
+        "services.preparation": {"recover_after_restart": lambda: []},
         "api": {name: Blueprint(name, prefix) for name in ("graph_bp", "simulation_bp", "report_bp")},
     }
     for suffix, values in children.items():

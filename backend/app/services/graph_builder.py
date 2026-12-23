@@ -6,14 +6,13 @@
 import hashlib
 import uuid
 import time
-import threading
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass
 
 from zep_cloud import BatchAddItem, EntityEdgeSourceTarget, NotFoundError
 
 from ..config import Config
-from ..models.task import TaskManager, TaskStatus
+from ..utils.errors import Explained
 from ..utils.zep_paging import fetch_all_nodes, fetch_all_edges
 from ..utils.ontology import (
     MAX_ONTOLOGY_TYPES,
@@ -27,8 +26,7 @@ from ..utils.zep import (
     get_zep_client,
     is_retryable_zep_error,
 )
-from .text_processor import TextProcessor
-from ..utils.locale import t, get_locale, set_locale
+from ..utils.locale import t
 
 
 @dataclass
@@ -70,150 +68,6 @@ class GraphBuilderService:
             raise ValueError("ZEP_API_KEY 未配置")
         
         self.client = get_zep_client(api_key)
-        self.task_manager = TaskManager()
-    
-    def build_graph_async(
-        self,
-        text: str,
-        ontology: Dict[str, Any],
-        graph_name: str = "MiroFish Graph",
-        chunk_size: int = Config.DEFAULT_CHUNK_SIZE,
-        chunk_overlap: int = 50,
-        batch_size: int = 350
-    ) -> str:
-        """
-        异步构建图谱
-        
-        Args:
-            text: 输入文本
-            ontology: 本体定义（来自接口1的输出）
-            graph_name: 图谱名称
-            chunk_size: 文本块大小
-            chunk_overlap: 块重叠大小
-            batch_size: 每批发送的块数量
-            
-        Returns:
-            任务ID
-        """
-        # 创建任务
-        task_id = self.task_manager.create_task(
-            task_type="graph_build",
-            metadata={
-                "graph_name": graph_name,
-                "chunk_size": chunk_size,
-                "text_length": len(text),
-            }
-        )
-        
-        # Capture locale before spawning background thread
-        current_locale = get_locale()
-
-        # 在后台线程中执行构建
-        thread = threading.Thread(
-            target=self._build_graph_worker,
-            args=(task_id, text, ontology, graph_name, chunk_size, chunk_overlap, batch_size, current_locale)
-        )
-        thread.daemon = True
-        thread.start()
-        
-        return task_id
-    
-    def _build_graph_worker(
-        self,
-        task_id: str,
-        text: str,
-        ontology: Dict[str, Any],
-        graph_name: str,
-        chunk_size: int,
-        chunk_overlap: int,
-        batch_size: int,
-        locale: str = 'zh'
-    ):
-        """图谱构建工作线程"""
-        set_locale(locale)
-        try:
-            self.task_manager.update_task(
-                task_id,
-                status=TaskStatus.PROCESSING,
-                progress=5,
-                message=t('progress.startBuildingGraph')
-            )
-            
-            # Validate the complete ingestion payload before the first Cloud
-            # mutation, including this legacy service entry point.
-            chunks = TextProcessor.split_text(text, chunk_size, chunk_overlap)
-            self.validate_batch_chunks(chunks, batch_size=batch_size)
-            total_chunks = len(chunks)
-
-            # 1. 创建图谱
-            graph_id = self.create_graph(graph_name)
-            self.task_manager.update_task(
-                task_id,
-                progress=10,
-                message=t('progress.graphCreated', graphId=graph_id)
-            )
-            
-            # 2. 设置本体
-            self.set_ontology(graph_id, ontology)
-            self.task_manager.update_task(
-                task_id,
-                progress=15,
-                message=t('progress.ontologySet')
-            )
-            
-            # 3. 文本分块已在 Cloud mutation 前完成并验证
-            self.task_manager.update_task(
-                task_id,
-                progress=20,
-                message=t('progress.textSplit', count=total_chunks)
-            )
-            
-            # 4. 分批发送数据
-            submission = self.add_text_batches(
-                graph_id, chunks, batch_size,
-                lambda msg, prog: self.task_manager.update_task(
-                    task_id,
-                    progress=20 + int(prog * 0.4),  # 20-60%
-                    message=msg
-                )
-            )
-            
-            # 5. 等待Zep处理完成
-            self.task_manager.update_task(
-                task_id,
-                progress=60,
-                message=t('progress.waitingZepProcess')
-            )
-            
-            self._wait_for_batch(
-                submission,
-                lambda msg, prog: self.task_manager.update_task(
-                    task_id,
-                    progress=60 + int(prog * 0.3),  # 60-90%
-                    message=msg
-                )
-            )
-            
-            # 6. 获取图谱信息
-            self.task_manager.update_task(
-                task_id,
-                progress=90,
-                message=t('progress.fetchingGraphInfo')
-            )
-            
-            graph_info = self._get_graph_info(graph_id)
-            
-            # 完成
-            self.task_manager.complete_task(task_id, {
-                "graph_id": graph_id,
-                "graph_info": graph_info.to_dict(),
-                "chunks_processed": total_chunks,
-            })
-            
-        except Exception as e:
-            import traceback
-            error_msg = f"{str(e)}\n{traceback.format_exc()}"
-            self.task_manager.fail_task(task_id, error_msg)
     
     def create_graph(
         self,
@@ -677,9 +531,9 @@ class GraphBuilderService:
                 if getattr(item, "status", None) not in {"succeeded", "skipped"}
             ]
             first_error = getattr(failed_items[0], "error", None) if failed_items else None
-            raise RuntimeError(
-                f"Zep batch {submission.batch_id} ended as {status}; "
-                f"failed_items={len(failed_items)}; first_error={first_error}"
+            raise Explained(
+                f"Zep 没有处理完这批资料（结果是 {status}，有 {len(failed_items)} 段没成功）。"
+                f"请重试；反复出现时检查 Zep 的额度。{first_error or ''}"
             )
         if len(items) != submission.item_count:
             raise RuntimeError(

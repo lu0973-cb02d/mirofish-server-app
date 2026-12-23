@@ -1,36 +1,50 @@
-"""
-OASIS Agent Profile生成器
-将Zep图谱中的实体转换为OASIS模拟平台所需的Agent Profile格式
+"""Writes the character sheet of every account that takes part in a simulation.
 
-优化改进：
-1. 调用Zep检索功能二次丰富节点信息
-2. 优化提示词生成非常详细的人设
-3. 区分个人实体和抽象群体实体
+One model call per entity. The same call decides how the character behaves in the simulation (stance,
+mood, how active, at what hours), so the sheet and the behaviour cannot contradict each other.
 """
 
+import concurrent.futures
+import csv
+import io
 import json
+import math
+import os
 import random
 import threading
-import time
-from typing import Dict, Any, List, Optional
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
 
-from openai import OpenAI
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import write_json_atomic, write_text_atomic
+from ..utils.errors import Explained
+from ..utils.failures import explain_failure
+from ..utils.llm_client import LLMClient, with_patience
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, get_locale, set_locale, t
-from ..utils.openai_chat_compat import create_chat_completion, extract_chat_completion_text
+from ..utils.ontology import entity_kind, entity_kinds
+from ..utils.simulation_scripts import failure_text
 from ..utils.zep import (
     call_zep_read_with_retry,
     get_zep_client,
-    is_retryable_zep_error,
     normalize_zep_search_query,
 )
-from .zep_entity_reader import EntityNode, ZepEntityReader
+from .zep_entity_reader import EntityNode
 
 logger = get_logger('mirofish.oasis_profile')
+
+STANCES = ("supportive", "opposing", "neutral", "observer")
+_STANCE_WORDS = {"支持": "supportive", "反对": "opposing", "中立": "neutral", "观察": "observer", "旁观": "observer"}
+_GENDERS = {"男": "male", "女": "female", "male": "male", "female": "female"}
+_WAKING_HOURS = {"person": [8, 9, 12, 13, 18, 19, 20, 21, 22, 23], "organization": list(range(9, 18))}
+_MBTI_TYPES = ("INTJ", "INTP", "ENTJ", "ENTP", "INFJ", "INFP", "ENFJ", "ENFP",
+               "ISTJ", "ISFJ", "ESTJ", "ESFJ", "ISTP", "ISFP", "ESTP", "ESFP")
+
+# Failures of the model service itself. The next entity would run into them too.
+_SERVICE_FAILURES = {"quota", "auth", "model", "sources", "busy", "timeout", "network", "server"}
+# This many in a row, with nothing written in between, and the rest is not tried.
+_GIVE_UP_AFTER = 3
 
 
 def _coerce_to_str(value: Any) -> str:
@@ -78,6 +92,19 @@ def _coerce_to_str_list(value: Any) -> List[str]:
     return [text] if text else []
 
 
+def _number(value: Any, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = default
+    return min(high, max(low, number if math.isfinite(number) else default))
+
+
+def _hours(value: Any) -> List[int]:
+    items = value if isinstance(value, (list, tuple)) else []
+    return sorted({int(item) for item in items if str(item).isdecimal() and int(item) <= 23})
+
+
 @dataclass
 class OasisAgentProfile:
     """OASIS Agent Profile数据结构"""
@@ -103,6 +130,12 @@ class OasisAgentProfile:
     country: Optional[str] = None
     profession: Optional[str] = None
     interested_topics: List[str] = field(default_factory=list)
+
+    # How the character behaves in the simulation. Copied to its configuration, not to the platform files.
+    stance: str = "neutral"
+    sentiment_bias: float = 0.0
+    activity_level: float = 0.5
+    active_hours: List[int] = field(default_factory=list)
     
     # 来源实体信息
     source_entity_uuid: Optional[str] = None
@@ -121,233 +154,192 @@ class OasisAgentProfile:
         self.gender = _coerce_to_str(self.gender) or None
         self.mbti = _coerce_to_str(self.mbti) or None
         self.interested_topics = _coerce_to_str_list(self.interested_topics)
+        self.age = int(_number(self.age, 0, 0, 120)) or None
+        stance = _coerce_to_str(self.stance).strip().lower()
+        self.stance = stance if stance in STANCES else _STANCE_WORDS.get(stance, "neutral")
+        self.sentiment_bias = _number(self.sentiment_bias, 0.0, -1.0, 1.0)
+        self.activity_level = _number(self.activity_level, 0.5, 0.05, 1.0)
+        self.active_hours = _hours(self.active_hours) or _WAKING_HOURS["person"]
 
     def to_reddit_format(self) -> Dict[str, Any]:
-        """转换为Reddit平台格式"""
+        """OASIS reads every field here for its Reddit agents, so none may be missing."""
         profile = {
+            # Posts and actions are matched to their author by this number.
             "user_id": self.user_id,
-            "username": self.user_name,  # OASIS 库要求字段名为 username（无下划线）
+            "username": self.user_name,
             "name": self.name,
-            "bio": self.bio,
+            "bio": self.bio[:150],
             "persona": self.persona,
-            "karma": self.karma,
+            "karma": self.karma or 1000,
             "created_at": self.created_at,
+            "age": self.age or 30,
+            "gender": _GENDERS.get((self.gender or "").strip().lower(), "other"),
+            "mbti": self.mbti or "ISTJ",
+            "country": self.country or "中国",
         }
-        
-        # 添加额外人设信息（如果有）
-        if self.age:
-            profile["age"] = self.age
-        if self.gender:
-            profile["gender"] = self.gender
-        if self.mbti:
-            profile["mbti"] = self.mbti
-        if self.country:
-            profile["country"] = self.country
         if self.profession:
             profile["profession"] = self.profession
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
-        
         return profile
     
     def to_twitter_format(self) -> Dict[str, Any]:
-        """转换为Twitter平台格式"""
-        profile = {
-            "user_id": self.user_id,
-            "username": self.user_name,  # OASIS 库要求字段名为 username（无下划线）
-            "name": self.name,
-            "bio": self.bio,
-            "persona": self.persona,
-            "friend_count": self.friend_count,
-            "follower_count": self.follower_count,
-            "statuses_count": self.statuses_count,
-            "created_at": self.created_at,
-        }
-        
-        # 添加额外人设信息
-        if self.age:
-            profile["age"] = self.age
-        if self.gender:
-            profile["gender"] = self.gender
-        if self.mbti:
-            profile["mbti"] = self.mbti
-        if self.country:
-            profile["country"] = self.country
-        if self.profession:
-            profile["profession"] = self.profession
-        if self.interested_topics:
-            profile["interested_topics"] = self.interested_topics
-        
-        return profile
-    
-    def to_dict(self) -> Dict[str, Any]:
-        """转换为完整字典格式"""
+        """The columns OASIS reads for its Twitter agents.
+
+        ``user_char`` goes into the agent's system prompt, ``description`` is what others see.
+        """
+        character = self.bio if self.persona == self.bio else f"{self.bio} {self.persona}"
         return {
             "user_id": self.user_id,
-            "user_name": self.user_name,
             "name": self.name,
-            "bio": self.bio,
-            "persona": self.persona,
-            "karma": self.karma,
-            "friend_count": self.friend_count,
-            "follower_count": self.follower_count,
-            "statuses_count": self.statuses_count,
-            "age": self.age,
-            "gender": self.gender,
-            "mbti": self.mbti,
-            "country": self.country,
-            "profession": self.profession,
-            "interested_topics": self.interested_topics,
-            "source_entity_uuid": self.source_entity_uuid,
-            "source_entity_type": self.source_entity_type,
-            "created_at": self.created_at,
+            "username": self.user_name,
+            "user_char": character.replace("\n", " ").replace("\r", " "),
+            "description": self.bio.replace("\n", " ").replace("\r", " "),
         }
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "OasisAgentProfile":
+        known = {item.name for item in fields(cls)}
+        return cls(**{key: value for key, value in data.items() if key in known})
+
+
+class FinishedProfiles:
+    """The characters written so far, one JSON object per line: a retry does not pay for them again."""
+
+    def __init__(self, path: str, locale: str):
+        self.path, self.locale = path, locale
+        self._lock = threading.Lock()
+
+    def load(self) -> Dict[str, OasisAgentProfile]:
+        """By entity. Lines in another language or cut off by a crash are left out."""
+        found: Dict[str, OasisAgentProfile] = {}
+        try:
+            with open(self.path, encoding="utf-8") as handle:
+                lines = handle.readlines()
+        except FileNotFoundError:
+            return found
+        for line in lines:
+            try:
+                saved = json.loads(line)
+                if saved["locale"] == self.locale:
+                    profile = OasisAgentProfile.from_dict(saved["profile"])
+                    found[profile.source_entity_uuid] = profile
+            except (ValueError, KeyError, TypeError):
+                continue
+        return found
+
+    def add(self, profile: OasisAgentProfile) -> None:
+        line = json.dumps({"locale": self.locale, "profile": profile.to_dict()}, ensure_ascii=False)
+        # The line break comes first, so what a crash cut off spoils only itself.
+        with self._lock, open(self.path, "a", encoding="utf-8") as handle:
+            handle.write("\n" + line)
+
+    def clear(self) -> None:
+        try:
+            os.remove(self.path)
+        except FileNotFoundError:
+            pass
+
+
+_PERSON_SHEET = """实体是一个具体的人，以个人身份发言。
+
+1. bio: 社交媒体简介，200字
+2. age: 年龄数字（必须是整数）
+3. gender: 性别，必须是英文: "male" 或 "female"
+4. mbti: MBTI类型（如INTJ、ENFP等）
+5. country: 国家（使用中文，如"中国"）
+6. profession: 职业
+7. interested_topics: 感兴趣话题数组
+{behaviour}
+12. persona: 详细人设描述（2000字的纯文本），要和上面各项一致，需包含:
+   - 基本信息（年龄、职业、教育背景、所在地）
+   - 人物背景（重要经历、与事件的关联、社会关系）
+   - 性格特征（MBTI类型、核心性格、情绪表达方式）
+   - 社交媒体行为（发帖频率、内容偏好、互动风格、语言特点）
+   - 立场观点（对话题的态度、可能被激怒/感动的内容）
+   - 独特特征（口头禅、特殊经历、个人爱好）
+   - 个人记忆（人设的重要部分，要介绍这个个体与事件的关联，以及这个个体在事件中的已有动作与反应）"""
+
+_ORGANIZATION_SHEET = """实体是机构/群体，以官方账号的身份发言。
+
+1. bio: 官方账号简介，200字，专业得体
+2. age: 固定填30（机构账号的虚拟年龄）
+3. gender: 固定填"other"（机构账号使用other表示非个人）
+4. mbti: MBTI类型，用于描述账号风格，如ISTJ代表严谨保守
+5. country: 国家（使用中文，如"中国"）
+6. profession: 机构职能描述
+7. interested_topics: 关注领域数组
+{behaviour}
+12. persona: 详细账号设定描述（2000字的纯文本），要和上面各项一致，需包含:
+   - 机构基本信息（正式名称、机构性质、成立背景、主要职能）
+   - 账号定位（账号类型、目标受众、核心功能）
+   - 发言风格（语言特点、常用表达、禁忌话题）
+   - 发布内容特点（内容类型、发布频率、活跃时间段）
+   - 立场态度（对核心话题的官方立场、面对争议的处理方式）
+   - 特殊说明（代表的群体画像、运营习惯）
+   - 机构记忆（机构人设的重要部分，要介绍这个机构与事件的关联，以及这个机构在事件中的已有动作与反应）"""
+
+_BEHAVIOUR = """8. stance: 对推演问题里的事件或主张的态度，只能填 "supportive"（支持）、"opposing"（反对）、"neutral"（中立，会说看法）、"observer"（旁观，只看或转述）
+9. sentiment_bias: 谈起这件事时的情绪，-1.0（很负面）到 1.0（很正面）
+10. activity_level: 活跃程度，0.1 到 1.0。整天在线、什么都想说两句的 0.8-1.0；每天看几次、有话才说的 0.4-0.7；有正事才发声的 0.1-0.3
+11. active_hours: 平时上线的钟点，0-23 的整数数组，以事件发生地的时间为准，符合这个账号的作息"""
 
 
 class OasisProfileGenerator:
-    """
-    OASIS Profile生成器
-    
-    将Zep图谱中的实体转换为OASIS模拟所需的Agent Profile
-    
-    优化特性：
-    1. 调用Zep图谱检索功能获取更丰富的上下文
-    2. 生成非常详细的人设（包括基本信息、职业经历、性格特征、社交媒体行为等）
-    3. 区分个人实体和抽象群体实体
-    """
-    
-    # MBTI类型列表
-    MBTI_TYPES = [
-        "INTJ", "INTP", "ENTJ", "ENTP",
-        "INFJ", "INFP", "ENFJ", "ENFP",
-        "ISTJ", "ISFJ", "ESTJ", "ESFJ",
-        "ISTP", "ISFP", "ESTP", "ESFP"
-    ]
-    
-    # 常见国家列表
-    COUNTRIES = [
-        "China", "US", "UK", "Japan", "Germany", "France", 
-        "Canada", "Australia", "Brazil", "India", "South Korea"
-    ]
-    
-    # 个人类型实体（需要生成具体人设）
-    INDIVIDUAL_ENTITY_TYPES = [
-        "student", "alumni", "professor", "person", "publicfigure", 
-        "expert", "faculty", "official", "journalist", "activist"
-    ]
-    
-    # 群体/机构类型实体（需要生成群体代表人设）
-    GROUP_ENTITY_TYPES = [
-        "university", "governmentagency", "organization", "ngo", 
-        "mediaoutlet", "company", "institution", "group", "community"
-    ]
-    
-    def __init__(
-        self, 
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
-        model_name: Optional[str] = None,
-        zep_api_key: Optional[str] = None,
-        graph_id: Optional[str] = None
-    ):
-        defaults = Config.llm_for('prep')  # persona and parameter generation
-        self.api_key = api_key or defaults['api_key']
-        self.base_url = base_url or defaults['base_url']
-        self.model_name = model_name or defaults['model']
-        
-        if not self.api_key:
-            raise ValueError("LLM_API_KEY 未配置")
-        
-        self.client = OpenAI(
-            api_key=self.api_key,
-            base_url=self.base_url
-        )
-        
-        # Zep客户端用于检索丰富上下文
-        self.zep_api_key = zep_api_key or Config.ZEP_API_KEY
-        self.zep_client = None
+    """Turns the entities of a graph into the accounts OASIS runs."""
+
+    def __init__(self, graph_id: Optional[str] = None, requirement: str = "",
+                 ontology: Optional[Dict[str, Any]] = None):
+        self.llm = LLMClient(task='prep')
         self.graph_id = graph_id
-        
-        if self.zep_api_key:
+        self.requirement = requirement
+        self._kinds = entity_kinds(ontology)
+        self.zep_client = None
+        if Config.ZEP_API_KEY:
             try:
-                self.zep_client = get_zep_client(zep_api_key)
+                self.zep_client = get_zep_client()
             except Exception as e:
                 logger.warning(f"Zep客户端初始化失败: {e}")
+        self._lock = threading.Lock()
+        self._failures_in_a_row = 0
+        self._last_failure = ""
+        self._outage = False
+        # Entities whose sheet the model could not write, although it wrote others.
+        self.improvised: List[str] = []
 
-        # Profiles are generated by parallel workers. These counters let the
-        # caller tell a partially degraded run from one where the model never
-        # answered (revoked key, exhausted quota, unreachable endpoint).
-        self._llm_stats_lock = threading.Lock()
-        self.llm_profile_successes = 0
-        self.llm_profile_fallbacks = 0
-
-    def _note_llm_profile(self, succeeded: bool) -> None:
-        with self._llm_stats_lock:
-            if succeeded:
-                self.llm_profile_successes += 1
-            else:
-                self.llm_profile_fallbacks += 1
-    
-    def generate_profile_from_entity(
-        self, 
-        entity: EntityNode, 
-        user_id: int,
-        use_llm: bool = True
-    ) -> OasisAgentProfile:
-        """
-        从Zep实体生成OASIS Agent Profile
-        
-        Args:
-            entity: Zep实体节点
-            user_id: 用户ID（用于OASIS）
-            use_llm: 是否使用LLM生成详细人设
-            
-        Returns:
-            OasisAgentProfile
-        """
+    def kind_of(self, entity: EntityNode) -> str:
         entity_type = entity.get_entity_type() or "Entity"
-        
-        # 基础信息
-        name = entity.name
-        user_name = self._generate_username(name)
-        
-        # 构建上下文信息
-        context = self._build_entity_context(entity)
-        
-        if use_llm:
-            # 使用LLM生成详细人设
-            profile_data = self._generate_profile_with_llm(
-                entity_name=name,
-                entity_type=entity_type,
-                entity_summary=entity.summary,
-                entity_attributes=entity.attributes,
-                context=context
-            )
-        else:
-            # 使用规则生成基础人设
-            profile_data = self._generate_profile_rule_based(
-                entity_name=name,
-                entity_type=entity_type,
-                entity_summary=entity.summary,
-                entity_attributes=entity.attributes
-            )
-        
+        return self._kinds.get(entity_type) or entity_kind(entity_type)
+
+    def generate_profile_from_entity(self, entity: EntityNode, user_id: int, use_llm: bool = True) -> OasisAgentProfile:
+        """Raises when the model does not deliver; without it the sheet holds what the material says."""
+        entity_type, kind = entity.get_entity_type() or "Entity", self.kind_of(entity)
+        written = self._write_sheet(entity, entity_type, kind) if use_llm else {}
+        organization = kind == "organization"
+        rng = random.Random(entity.uuid)
         return OasisAgentProfile(
             user_id=user_id,
-            user_name=user_name,
-            name=name,
-            bio=profile_data.get("bio", f"{entity_type}: {name}"),
-            persona=profile_data.get("persona", entity.summary or f"A {entity_type} named {name}."),
-            karma=profile_data.get("karma", random.randint(500, 5000)),
-            friend_count=profile_data.get("friend_count", random.randint(50, 500)),
-            follower_count=profile_data.get("follower_count", random.randint(100, 1000)),
-            statuses_count=profile_data.get("statuses_count", random.randint(100, 2000)),
-            age=profile_data.get("age"),
-            gender=profile_data.get("gender"),
-            mbti=profile_data.get("mbti"),
-            country=profile_data.get("country"),
-            profession=profile_data.get("profession"),
-            interested_topics=profile_data.get("interested_topics", []),
+            user_name=self._generate_username(entity.name),
+            name=entity.name,
+            bio=written.get("bio") or entity.summary[:200] or entity.name,
+            persona=written.get("persona") or entity.summary or f"{entity.name}（{entity_type}）",
+            karma=rng.randint(500, 5000),
+            friend_count=rng.randint(50, 500),
+            follower_count=rng.randint(100, 1000),
+            statuses_count=rng.randint(100, 2000),
+            age=30 if organization else written.get("age") or rng.randint(20, 60),
+            gender="other" if organization else written.get("gender") or rng.choice(["male", "female"]),
+            mbti=written.get("mbti") or ("ISTJ" if organization else rng.choice(_MBTI_TYPES)),
+            country=written.get("country"),
+            profession=written.get("profession") or entity_type,
+            interested_topics=written.get("interested_topics", []),
+            stance=written.get("stance", "neutral"),
+            sentiment_bias=written.get("sentiment_bias", 0.0),
+            activity_level=written.get("activity_level", 0.2 if organization else 0.6),
+            active_hours=_hours(written.get("active_hours")) or _WAKING_HOURS[kind],
             source_entity_uuid=entity.uuid,
             source_entity_type=entity_type,
         )
@@ -375,8 +367,6 @@ class OasisProfileGenerator:
         Returns:
             包含facts, node_summaries, context的字典
         """
-        import concurrent.futures
-        
         if not self.zep_client:
             return {"facts": [], "node_summaries": [], "context": ""}
         
@@ -390,7 +380,7 @@ class OasisProfileGenerator:
         
         # 必须有graph_id才能进行搜索
         if not self.graph_id:
-            logger.debug(f"跳过Zep检索：未设置graph_id")
+            logger.debug("跳过Zep检索：未设置graph_id")
             return results
         
         comprehensive_query = normalize_zep_search_query(
@@ -465,9 +455,8 @@ class OasisProfileGenerator:
             logger.info(f"Zep混合检索完成: {entity_name}, 获取 {len(results['facts'])} 条事实, {len(results['node_summaries'])} 个相关节点")
             
         except Exception as e:
+            # Extra material only. The entity comes with its own summary, facts and neighbours.
             logger.warning(f"Zep检索失败 ({entity_name}): {e}")
-            if not is_retryable_zep_error(e):
-                raise
         
         return results
     
@@ -546,721 +535,121 @@ class OasisProfileGenerator:
         
         return "\n\n".join(context_parts)
     
-    def _is_individual_entity(self, entity_type: str) -> bool:
-        """判断是否是个人类型实体"""
-        return entity_type.lower() in self.INDIVIDUAL_ENTITY_TYPES
-    
-    def _is_group_entity(self, entity_type: str) -> bool:
-        """判断是否是群体/机构类型实体"""
-        return entity_type.lower() in self.GROUP_ENTITY_TYPES
-    
-    def _generate_profile_with_llm(
-        self,
-        entity_name: str,
-        entity_type: str,
-        entity_summary: str,
-        entity_attributes: Dict[str, Any],
-        context: str
-    ) -> Dict[str, Any]:
-        """
-        使用LLM生成非常详细的人设
-        
-        根据实体类型区分：
-        - 个人实体：生成具体的人物设定
-        - 群体/机构实体：生成代表性账号设定
-        """
-        
-        is_individual = self._is_individual_entity(entity_type)
-        
-        if is_individual:
-            prompt = self._build_individual_persona_prompt(
-                entity_name, entity_type, entity_summary, entity_attributes, context
-            )
-        else:
-            prompt = self._build_group_persona_prompt(
-                entity_name, entity_type, entity_summary, entity_attributes, context
-            )
+    def _write_sheet(self, entity: EntityNode, entity_type: str, kind: str) -> Dict[str, Any]:
+        sheet = _ORGANIZATION_SHEET if kind == "organization" else _PERSON_SHEET
+        attributes = json.dumps(entity.attributes, ensure_ascii=False) if entity.attributes else "无"
+        context = self._build_entity_context(entity)[:3000] or "无额外上下文"
+        prompt = f"""为实体生成详细的社交媒体账号设定,最大程度还原已有现实情况。
 
-        # 尝试多次生成，直到成功或达到最大重试次数
-        max_attempts = 3
-        last_error = None
-        
-        for attempt in range(max_attempts):
-            try:
-                response = create_chat_completion(
-                    self.client,
-                    model=self.model_name,
-                    messages=[
-                        {"role": "system", "content": self._get_system_prompt(is_individual)},
-                        {"role": "user", "content": prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    temperature=0.7 - (attempt * 0.1),  # 每次重试降低温度
-                    # 不设置max_tokens，让LLM自由发挥
-                )
-                
-                content = extract_chat_completion_text(response)
-                
-                # 检查是否被截断（finish_reason不是'stop'）
-                finish_reason = response.choices[0].finish_reason
-                if finish_reason == 'length':
-                    logger.warning(f"LLM输出被截断 (attempt {attempt+1}), 尝试修复...")
-                    content = self._fix_truncated_json(content)
-                
-                # 尝试解析JSON
-                try:
-                    result = json.loads(content)
-                    
-                    # 验证必需字段
-                    if "bio" not in result or not result["bio"]:
-                        result["bio"] = entity_summary[:200] if entity_summary else f"{entity_type}: {entity_name}"
-                    if "persona" not in result or not result["persona"]:
-                        result["persona"] = entity_summary or f"{entity_name}是一个{entity_type}。"
-                    
-                    self._note_llm_profile(True)
-                    return result
-                    
-                except json.JSONDecodeError as je:
-                    logger.warning(f"JSON解析失败 (attempt {attempt+1}): {str(je)[:80]}")
-                    
-                    # 尝试修复JSON
-                    result = self._try_fix_json(content, entity_name, entity_type, entity_summary)
-                    if result.get("_fixed"):
-                        del result["_fixed"]
-                        self._note_llm_profile(True)
-                        return result
-                    
-                    last_error = je
-                    
-            except Exception as e:
-                logger.warning(f"LLM调用失败 (attempt {attempt+1}): {str(e)[:80]}")
-                last_error = e
-                import time
-                time.sleep(1 * (attempt + 1))  # 指数退避
-        
-        logger.warning(f"LLM生成人设失败（{max_attempts}次尝试）: {last_error}, 使用规则生成")
-        self._note_llm_profile(False)
-        return self._generate_profile_rule_based(
-            entity_name, entity_type, entity_summary, entity_attributes
-        )
-    
-    def _fix_truncated_json(self, content: str) -> str:
-        """修复被截断的JSON（输出被max_tokens限制截断）"""
-        import re
-        
-        # 如果JSON被截断，尝试闭合它
-        content = content.strip()
-        
-        # 计算未闭合的括号
-        open_braces = content.count('{') - content.count('}')
-        open_brackets = content.count('[') - content.count(']')
-        
-        # 检查是否有未闭合的字符串
-        # 简单检查：如果最后一个引号后没有逗号或闭合括号，可能是字符串被截断
-        if content and content[-1] not in '",}]':
-            # 尝试闭合字符串
-            content += '"'
-        
-        # 闭合括号
-        content += ']' * open_brackets
-        content += '}' * open_braces
-        
-        return content
-    
-    def _try_fix_json(self, content: str, entity_name: str, entity_type: str, entity_summary: str = "") -> Dict[str, Any]:
-        """尝试修复损坏的JSON"""
-        import re
-        
-        # 1. 首先尝试修复被截断的情况
-        content = self._fix_truncated_json(content)
-        
-        # 2. 尝试提取JSON部分
-        json_match = re.search(r'\{[\s\S]*\}', content)
-        if json_match:
-            json_str = json_match.group()
-            
-            # 3. 处理字符串中的换行符问题
-            # 找到所有字符串值并替换其中的换行符
-            def fix_string_newlines(match):
-                s = match.group(0)
-                # 替换字符串内的实际换行符为空格
-                s = s.replace('\n', ' ').replace('\r', ' ')
-                # 替换多余空格
-                s = re.sub(r'\s+', ' ', s)
-                return s
-            
-            # 匹配JSON字符串值
-            json_str = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', fix_string_newlines, json_str)
-            
-            # 4. 尝试解析
-            try:
-                result = json.loads(json_str)
-                result["_fixed"] = True
-                return result
-            except json.JSONDecodeError as e:
-                # 5. 如果还是失败，尝试更激进的修复
-                try:
-                    # 移除所有控制字符
-                    json_str = re.sub(r'[\x00-\x1f\x7f-\x9f]', ' ', json_str)
-                    # 替换所有连续空白
-                    json_str = re.sub(r'\s+', ' ', json_str)
-                    result = json.loads(json_str)
-                    result["_fixed"] = True
-                    return result
-                except:
-                    pass
-        
-        # 6. 尝试从内容中提取部分信息
-        bio_match = re.search(r'"bio"\s*:\s*"([^"]*)"', content)
-        persona_match = re.search(r'"persona"\s*:\s*"([^"]*)', content)  # 可能被截断
-        
-        bio = bio_match.group(1) if bio_match else (entity_summary[:200] if entity_summary else f"{entity_type}: {entity_name}")
-        persona = persona_match.group(1) if persona_match else (entity_summary or f"{entity_name}是一个{entity_type}。")
-        
-        # 如果提取到了有意义的内容，标记为已修复
-        if bio_match or persona_match:
-            logger.info(f"从损坏的JSON中提取了部分信息")
-            return {
-                "bio": bio,
-                "persona": persona,
-                "_fixed": True
-            }
-        
-        # 7. 完全失败，返回基础结构
-        logger.warning(f"JSON修复失败，返回基础结构")
-        return {
-            "bio": entity_summary[:200] if entity_summary else f"{entity_type}: {entity_name}",
-            "persona": entity_summary or f"{entity_name}是一个{entity_type}。"
-        }
-    
-    def _get_system_prompt(self, is_individual: bool) -> str:
-        """获取系统提示词"""
-        base_prompt = "你是社交媒体用户画像生成专家。生成详细、真实的人设用于舆论模拟,最大程度还原已有现实情况。必须返回有效的JSON格式，所有字符串值不能包含未转义的换行符。"
-        return f"{base_prompt}\n\n{get_language_instruction()}"
-    
-    def _build_individual_persona_prompt(
-        self,
-        entity_name: str,
-        entity_type: str,
-        entity_summary: str,
-        entity_attributes: Dict[str, Any],
-        context: str
-    ) -> str:
-        """构建个人实体的详细人设提示词"""
-        
-        attrs_str = json.dumps(entity_attributes, ensure_ascii=False) if entity_attributes else "无"
-        context_str = context[:3000] if context else "无额外上下文"
-        
-        return f"""为实体生成详细的社交媒体用户人设,最大程度还原已有现实情况。
+推演要研究的问题: {self.requirement or "未说明"}
 
-实体名称: {entity_name}
+实体名称: {entity.name}
 实体类型: {entity_type}
-实体摘要: {entity_summary}
-实体属性: {attrs_str}
+实体摘要: {entity.summary}
+实体属性: {attributes}
 
 上下文信息:
-{context_str}
+{context}
 
-请生成JSON，包含以下字段:
-
-1. bio: 社交媒体简介，200字
-2. persona: 详细人设描述（2000字的纯文本），需包含:
-   - 基本信息（年龄、职业、教育背景、所在地）
-   - 人物背景（重要经历、与事件的关联、社会关系）
-   - 性格特征（MBTI类型、核心性格、情绪表达方式）
-   - 社交媒体行为（发帖频率、内容偏好、互动风格、语言特点）
-   - 立场观点（对话题的态度、可能被激怒/感动的内容）
-   - 独特特征（口头禅、特殊经历、个人爱好）
-   - 个人记忆（人设的重要部分，要介绍这个个体与事件的关联，以及这个个体在事件中的已有动作与反应）
-3. age: 年龄数字（必须是整数）
-4. gender: 性别，必须是英文: "male" 或 "female"
-5. mbti: MBTI类型（如INTJ、ENFP等）
-6. country: 国家（使用中文，如"中国"）
-7. profession: 职业
-8. interested_topics: 感兴趣话题数组
+请生成JSON，包含以下字段。{sheet.format(behaviour=_BEHAVIOUR)}
 
 重要:
-- 所有字段值必须是字符串或数字，不要使用换行符
-- persona必须是一段连贯的文字描述
-- {get_language_instruction()} (gender字段必须用英文male/female)
-- 内容要与实体信息保持一致
-- age必须是有效的整数，gender必须是"male"或"female"
+- 内容要与实体信息保持一致，资料里没有的不要写成确定的事实
+- persona必须是一段连贯的文字描述，字符串里不要换行
+- {get_language_instruction()} (gender 和 stance 的值必须用上面列出的英文)
 """
+        system = ("你是社交媒体用户画像生成专家。生成详细、真实的人设用于舆论模拟,最大程度还原已有现实情况。"
+                  f"必须返回有效的JSON格式，所有字符串值不能包含未转义的换行符。\n\n{get_language_instruction()}")
+        return with_patience(lambda: self.llm.chat_json(
+            [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            temperature=0.7, max_tokens=None, max_attempts=3, accept_cut_off_text=True))
 
-    def _build_group_persona_prompt(
-        self,
-        entity_name: str,
-        entity_type: str,
-        entity_summary: str,
-        entity_attributes: Dict[str, Any],
-        context: str
-    ) -> str:
-        """构建群体/机构实体的详细人设提示词"""
-        
-        attrs_str = json.dumps(entity_attributes, ensure_ascii=False) if entity_attributes else "无"
-        context_str = context[:3000] if context else "无额外上下文"
-        
-        return f"""为机构/群体实体生成详细的社交媒体账号设定,最大程度还原已有现实情况。
-
-实体名称: {entity_name}
-实体类型: {entity_type}
-实体摘要: {entity_summary}
-实体属性: {attrs_str}
-
-上下文信息:
-{context_str}
-
-请生成JSON，包含以下字段:
-
-1. bio: 官方账号简介，200字，专业得体
-2. persona: 详细账号设定描述（2000字的纯文本），需包含:
-   - 机构基本信息（正式名称、机构性质、成立背景、主要职能）
-   - 账号定位（账号类型、目标受众、核心功能）
-   - 发言风格（语言特点、常用表达、禁忌话题）
-   - 发布内容特点（内容类型、发布频率、活跃时间段）
-   - 立场态度（对核心话题的官方立场、面对争议的处理方式）
-   - 特殊说明（代表的群体画像、运营习惯）
-   - 机构记忆（机构人设的重要部分，要介绍这个机构与事件的关联，以及这个机构在事件中的已有动作与反应）
-3. age: 固定填30（机构账号的虚拟年龄）
-4. gender: 固定填"other"（机构账号使用other表示非个人）
-5. mbti: MBTI类型，用于描述账号风格，如ISTJ代表严谨保守
-6. country: 国家（使用中文，如"中国"）
-7. profession: 机构职能描述
-8. interested_topics: 关注领域数组
-
-重要:
-- 所有字段值必须是字符串或数字，不允许null值
-- persona必须是一段连贯的文字描述，不要使用换行符
-- {get_language_instruction()} (gender字段必须用英文"other")
-- age必须是整数30，gender必须是字符串"other"
-- 机构账号发言要符合其身份定位"""
-    
-    def _generate_profile_rule_based(
-        self,
-        entity_name: str,
-        entity_type: str,
-        entity_summary: str,
-        entity_attributes: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """使用规则生成基础人设"""
-        
-        # 根据实体类型生成不同的人设
-        entity_type_lower = entity_type.lower()
-        
-        if entity_type_lower in ["student", "alumni"]:
-            return {
-                "bio": f"{entity_type} with interests in academics and social issues.",
-                "persona": f"{entity_name} is a {entity_type.lower()} who is actively engaged in academic and social discussions. They enjoy sharing perspectives and connecting with peers.",
-                "age": random.randint(18, 30),
-                "gender": random.choice(["male", "female"]),
-                "mbti": random.choice(self.MBTI_TYPES),
-                "country": random.choice(self.COUNTRIES),
-                "profession": "Student",
-                "interested_topics": ["Education", "Social Issues", "Technology"],
-            }
-        
-        elif entity_type_lower in ["publicfigure", "expert", "faculty"]:
-            return {
-                "bio": f"Expert and thought leader in their field.",
-                "persona": f"{entity_name} is a recognized {entity_type.lower()} who shares insights and opinions on important matters. They are known for their expertise and influence in public discourse.",
-                "age": random.randint(35, 60),
-                "gender": random.choice(["male", "female"]),
-                "mbti": random.choice(["ENTJ", "INTJ", "ENTP", "INTP"]),
-                "country": random.choice(self.COUNTRIES),
-                "profession": entity_attributes.get("occupation", "Expert"),
-                "interested_topics": ["Politics", "Economics", "Culture & Society"],
-            }
-        
-        elif entity_type_lower in ["mediaoutlet", "socialmediaplatform"]:
-            return {
-                "bio": f"Official account for {entity_name}. News and updates.",
-                "persona": f"{entity_name} is a media entity that reports news and facilitates public discourse. The account shares timely updates and engages with the audience on current events.",
-                "age": 30,  # 机构虚拟年龄
-                "gender": "other",  # 机构使用other
-                "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
-                "profession": "Media",
-                "interested_topics": ["General News", "Current Events", "Public Affairs"],
-            }
-        
-        elif entity_type_lower in ["university", "governmentagency", "ngo", "organization"]:
-            return {
-                "bio": f"Official account of {entity_name}.",
-                "persona": f"{entity_name} is an institutional entity that communicates official positions, announcements, and engages with stakeholders on relevant matters.",
-                "age": 30,  # 机构虚拟年龄
-                "gender": "other",  # 机构使用other
-                "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
-                "profession": entity_type,
-                "interested_topics": ["Public Policy", "Community", "Official Announcements"],
-            }
-        
-        else:
-            # 默认人设
-            return {
-                "bio": entity_summary[:150] if entity_summary else f"{entity_type}: {entity_name}",
-                "persona": entity_summary or f"{entity_name} is a {entity_type.lower()} participating in social discussions.",
-                "age": random.randint(25, 50),
-                "gender": random.choice(["male", "female"]),
-                "mbti": random.choice(self.MBTI_TYPES),
-                "country": random.choice(self.COUNTRIES),
-                "profession": entity_type,
-                "interested_topics": ["General", "Social Issues"],
-            }
-    
-    def set_graph_id(self, graph_id: str):
-        """设置图谱ID用于Zep检索"""
-        self.graph_id = graph_id
-    
     def generate_profiles_from_entities(
         self,
         entities: List[EntityNode],
         use_llm: bool = True,
-        progress_callback: Optional[callable] = None,
-        graph_id: Optional[str] = None,
+        progress_callback: Optional[Callable[[int, int, str], None]] = None,
         parallel_count: int = 5,
-        realtime_output_path: Optional[str] = None,
-        output_platform: str = "reddit"
+        finished: Optional[FinishedProfiles] = None,
+        on_change: Optional[Callable[[List[OasisAgentProfile]], None]] = None,
     ) -> List[OasisAgentProfile]:
-        """
-        批量从实体生成Agent Profile（支持并行生成）
-        
-        Args:
-            entities: 实体列表
-            use_llm: 是否使用LLM生成详细人设
-            progress_callback: 进度回调函数 (current, total, message)
-            graph_id: 图谱ID，用于Zep检索获取更丰富上下文
-            parallel_count: 并行生成数量，默认5
-            realtime_output_path: 实时写入的文件路径（如果提供，每生成一个就写入一次）
-            output_platform: 输出平台格式 ("reddit" 或 "twitter")
-            
-        Returns:
-            Agent Profile列表
-        """
-        import concurrent.futures
-        from threading import Lock
-        
-        # 设置graph_id用于Zep检索
-        if graph_id:
-            self.graph_id = graph_id
-        
-        total = len(entities)
-        profiles = [None] * total  # 预分配列表保持顺序
-        completed_count = [0]  # 使用列表以便在闭包中修改
-        lock = Lock()
-        
-        # 实时写入文件的辅助函数
-        def save_profiles_realtime():
-            """实时保存已生成的 profiles 到文件"""
-            if not realtime_output_path:
-                return
-            
-            with lock:
-                # 过滤出已生成的 profiles
-                existing_profiles = [p for p in profiles if p is not None]
-                if not existing_profiles:
-                    return
-                
-                try:
-                    if output_platform == "reddit":
-                        # Reddit JSON 格式
-                        profiles_data = [p.to_reddit_format() for p in existing_profiles]
-                        write_json_atomic(realtime_output_path, profiles_data)
-                    else:
-                        # Twitter CSV 格式
-                        import csv
-                        profiles_data = [p.to_twitter_format() for p in existing_profiles]
-                        if profiles_data:
-                            fieldnames = list(profiles_data[0].keys())
-                            with open(realtime_output_path, 'w', encoding='utf-8', newline='') as f:
-                                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                                writer.writeheader()
-                                writer.writerows(profiles_data)
-                except Exception as e:
-                    logger.warning(f"实时保存 profiles 失败: {e}")
-        
-        # Capture locale before spawning thread pool workers
-        current_locale = get_locale()
+        """One profile per entity, in order. ``user_id`` is the position in the list.
 
-        def generate_single_profile(idx: int, entity: EntityNode) -> tuple:
-            """生成单个profile的工作函数"""
-            set_locale(current_locale)
-            entity_type = entity.get_entity_type() or "Entity"
-            
+        Entities found in ``finished`` are not written again. ``on_change`` gets everything there is so
+        far each time a profile is added. Raises ``Explained`` when the model service is down.
+        """
+        total, locale = len(entities), get_locale()
+        profiles: List[Optional[OasisAgentProfile]] = [None] * total
+        saved = finished.load() if finished and use_llm else {}
+        waiting = []
+        for index, entity in enumerate(entities):
+            if entity.uuid in saved:
+                profiles[index] = saved[entity.uuid]
+                profiles[index].user_id = index
+            else:
+                waiting.append((index, entity))
+        if saved:
+            logger.info(f"接着上次继续：{total - len(waiting)}/{total} 个角色的人设已经写好")
+
+        def write(index: int, entity: EntityNode) -> Optional[OasisAgentProfile]:
+            set_locale(locale)
+            if self._outage:
+                return None
             try:
-                profile = self.generate_profile_from_entity(
-                    entity=entity,
-                    user_id=idx,
-                    use_llm=use_llm
-                )
-                
-                # 实时输出生成的人设到控制台和日志
-                self._print_generated_profile(entity.name, entity_type, profile)
-                
-                return idx, profile, None
-                
-            except Exception as e:
-                logger.error(f"生成实体 {entity.name} 的人设失败: {str(e)}")
-                # 创建一个基础profile
-                fallback_profile = OasisAgentProfile(
-                    user_id=idx,
-                    user_name=self._generate_username(entity.name),
-                    name=entity.name,
-                    bio=f"{entity_type}: {entity.name}",
-                    persona=entity.summary or f"A participant in social discussions.",
-                    source_entity_uuid=entity.uuid,
-                    source_entity_type=entity_type,
-                )
-                return idx, fallback_profile, str(e)
-        
-        logger.info(f"开始并行生成 {total} 个Agent人设（并行数: {parallel_count}）...")
-        print(f"\n{'='*60}")
-        print(f"开始生成Agent人设 - 共 {total} 个实体，并行数: {parallel_count}")
-        print(f"{'='*60}\n")
-        
-        # 使用线程池并行执行
-        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_count) as executor:
-            # 提交所有任务
-            future_to_entity = {
-                executor.submit(generate_single_profile, idx, entity): (idx, entity)
-                for idx, entity in enumerate(entities)
-            }
-            
-            # 收集结果
-            for future in concurrent.futures.as_completed(future_to_entity):
-                idx, entity = future_to_entity[future]
-                entity_type = entity.get_entity_type() or "Entity"
-                
-                try:
-                    result_idx, profile, error = future.result()
-                    profiles[result_idx] = profile
-                    
-                    with lock:
-                        completed_count[0] += 1
-                        current = completed_count[0]
-                    
-                    # 实时写入文件
-                    save_profiles_realtime()
-                    
-                    if progress_callback:
-                        progress_callback(
-                            current, 
-                            total, 
-                            f"已完成 {current}/{total}: {entity.name}（{entity_type}）"
-                        )
-                    
-                    if error:
-                        logger.warning(f"[{current}/{total}] {entity.name} 使用备用人设: {error}")
-                    else:
-                        logger.info(f"[{current}/{total}] 成功生成人设: {entity.name} ({entity_type})")
-                        
-                except Exception as e:
-                    logger.error(f"处理实体 {entity.name} 时发生异常: {str(e)}")
-                    with lock:
-                        completed_count[0] += 1
-                    profiles[idx] = OasisAgentProfile(
-                        user_id=idx,
-                        user_name=self._generate_username(entity.name),
-                        name=entity.name,
-                        bio=f"{entity_type}: {entity.name}",
-                        persona=entity.summary or "A participant in social discussions.",
-                        source_entity_uuid=entity.uuid,
-                        source_entity_type=entity_type,
-                    )
-                    # 实时写入文件（即使是备用人设）
-                    save_profiles_realtime()
-        
-        print(f"\n{'='*60}")
-        print(f"人设生成完成！共生成 {len([p for p in profiles if p])} 个Agent")
-        print(f"{'='*60}\n")
-        
+                profile = self.generate_profile_from_entity(entity, index, use_llm)
+            except Exception as error:
+                return self._after_failure(entity, index, error)
+            with self._lock:
+                self._failures_in_a_row = 0
+            if finished and use_llm:
+                finished.add(profile)
+            return profile
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, parallel_count)) as pool:
+            jobs = {pool.submit(write, index, entity): (index, entity) for index, entity in waiting}
+            for job in concurrent.futures.as_completed(jobs):
+                index, entity = jobs[job]
+                profiles[index] = job.result()
+                if profiles[index] is None:
+                    continue
+                ready = [profile for profile in profiles if profile is not None]
+                if on_change:
+                    on_change(ready)
+                if progress_callback:
+                    progress_callback(len(ready), total,
+                                      f"已完成 {len(ready)}/{total}: {entity.name}（{entity.get_entity_type()}）")
+
+        written = total - len(self.improvised) - profiles.count(None)
+        if self._outage or (use_llm and self.improvised and not written):
+            raise Explained(self._outage_message(written, total))
         return profiles
-    
-    def _print_generated_profile(self, entity_name: str, entity_type: str, profile: OasisAgentProfile):
-        """实时输出生成的人设到控制台（完整内容，不截断）"""
-        separator = "-" * 70
-        
-        # 构建完整输出内容（不截断）
-        topics_str = ', '.join(profile.interested_topics) if profile.interested_topics else '无'
-        
-        output_lines = [
-            f"\n{separator}",
-            t('progress.profileGenerated', name=entity_name, type=entity_type),
-            f"{separator}",
-            f"用户名: {profile.user_name}",
-            f"",
-            f"【简介】",
-            f"{profile.bio}",
-            f"",
-            f"【详细人设】",
-            f"{profile.persona}",
-            f"",
-            f"【基本属性】",
-            f"年龄: {profile.age} | 性别: {profile.gender} | MBTI: {profile.mbti}",
-            f"职业: {profile.profession} | 国家: {profile.country}",
-            f"兴趣话题: {topics_str}",
-            separator
-        ]
-        
-        output = "\n".join(output_lines)
-        
-        # 只输出到控制台（避免重复，logger不再输出完整内容）
-        print(output)
-    
-    def save_profiles(
-        self,
-        profiles: List[OasisAgentProfile],
-        file_path: str,
-        platform: str = "reddit"
-    ):
-        """
-        保存Profile到文件（根据平台选择正确格式）
-        
-        OASIS平台格式要求：
-        - Twitter: CSV格式
-        - Reddit: JSON格式
-        
-        Args:
-            profiles: Profile列表
-            file_path: 文件路径
-            platform: 平台类型 ("reddit" 或 "twitter")
-        """
-        if platform == "twitter":
-            self._save_twitter_csv(profiles, file_path)
-        else:
-            self._save_reddit_json(profiles, file_path)
-    
-    def _save_twitter_csv(self, profiles: List[OasisAgentProfile], file_path: str):
-        """
-        保存Twitter Profile为CSV格式（符合OASIS官方要求）
-        
-        OASIS Twitter要求的CSV字段：
-        - user_id: 用户ID（根据CSV顺序从0开始）
-        - name: 用户真实姓名
-        - username: 系统中的用户名
-        - user_char: 详细人设描述（注入到LLM系统提示中，指导Agent行为）
-        - description: 简短的公开简介（显示在用户资料页面）
-        
-        user_char vs description 区别：
-        - user_char: 内部使用，LLM系统提示，决定Agent如何思考和行动
-        - description: 外部显示，其他用户可见的简介
-        """
-        import csv
-        
-        # 确保文件扩展名是.csv
-        if not file_path.endswith('.csv'):
-            file_path = file_path.replace('.json', '.csv')
-        
-        with open(file_path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            
-            # 写入OASIS要求的表头
-            headers = ['user_id', 'name', 'username', 'user_char', 'description']
-            writer.writerow(headers)
-            
-            # 写入数据行
-            for idx, profile in enumerate(profiles):
-                # user_char: 完整人设（bio + persona），用于LLM系统提示
-                user_char = profile.bio
-                if profile.persona and profile.persona != profile.bio:
-                    user_char = f"{profile.bio} {profile.persona}"
-                # 处理换行符（CSV中用空格替代）
-                user_char = user_char.replace('\n', ' ').replace('\r', ' ')
-                
-                # description: 简短简介，用于外部显示
-                description = profile.bio.replace('\n', ' ').replace('\r', ' ')
-                
-                row = [
-                    idx,                    # user_id: 从0开始的顺序ID
-                    profile.name,           # name: 真实姓名
-                    profile.user_name,      # username: 用户名
-                    user_char,              # user_char: 完整人设（内部LLM使用）
-                    description             # description: 简短简介（外部显示）
-                ]
-                writer.writerow(row)
-        
-        logger.info(f"已保存 {len(profiles)} 个Twitter Profile到 {file_path} (OASIS CSV格式)")
-    
-    def _normalize_gender(self, gender: Optional[str]) -> str:
-        """
-        标准化gender字段为OASIS要求的英文格式
-        
-        OASIS要求: male, female, other
-        """
-        if not gender:
-            return "other"
-        
-        gender_lower = gender.lower().strip()
-        
-        # 中文映射
-        gender_map = {
-            "男": "male",
-            "女": "female",
-            "机构": "other",
-            "其他": "other",
-            # 英文已有
-            "male": "male",
-            "female": "female",
-            "other": "other",
-        }
-        
-        return gender_map.get(gender_lower, "other")
-    
-    def _save_reddit_json(self, profiles: List[OasisAgentProfile], file_path: str):
-        """
-        保存Reddit Profile为JSON格式
-        
-        使用与 to_reddit_format() 一致的格式，确保 OASIS 能正确读取。
-        必须包含 user_id 字段，这是 OASIS agent_graph.get_agent() 匹配的关键！
-        
-        必需字段：
-        - user_id: 用户ID（整数，用于匹配 initial_posts 中的 poster_agent_id）
-        - username: 用户名
-        - name: 显示名称
-        - bio: 简介
-        - persona: 详细人设
-        - age: 年龄（整数）
-        - gender: "male", "female", 或 "other"
-        - mbti: MBTI类型
-        - country: 国家
-        """
-        data = []
-        for idx, profile in enumerate(profiles):
-            # 使用与 to_reddit_format() 一致的格式
-            item = {
-                "user_id": profile.user_id if profile.user_id is not None else idx,  # 关键：必须包含 user_id
-                "username": profile.user_name,
-                "name": profile.name,
-                "bio": profile.bio[:150],
-                "persona": profile.persona,
-                "karma": profile.karma if profile.karma else 1000,
-                "created_at": profile.created_at,
-                # OASIS必需字段 - 确保都有默认值
-                "age": profile.age if profile.age else 30,
-                "gender": self._normalize_gender(profile.gender),
-                "mbti": profile.mbti if profile.mbti else "ISTJ",
-                "country": profile.country if profile.country else "中国",
-            }
-            
-            # 可选字段
-            if profile.profession:
-                item["profession"] = profile.profession
-            if profile.interested_topics:
-                item["interested_topics"] = profile.interested_topics
-            
-            data.append(item)
-        
-        write_json_atomic(file_path, data)
-        
-        logger.info(f"已保存 {len(profiles)} 个Reddit Profile到 {file_path} (JSON格式，包含user_id字段)")
-    
-    # 保留旧方法名作为别名，保持向后兼容
-    def save_profiles_to_json(
-        self,
-        profiles: List[OasisAgentProfile],
-        file_path: str,
-        platform: str = "reddit"
-    ):
-        """[已废弃] 请使用 save_profiles() 方法"""
-        logger.warning("save_profiles_to_json已废弃，请使用save_profiles方法")
-        self.save_profiles(profiles, file_path, platform)
+
+    def _after_failure(self, entity: EntityNode, index: int, error: Exception) -> Optional[OasisAgentProfile]:
+        """A sheet from the material alone, or None when the model service has stopped answering."""
+        failure = failure_text.classify(error)
+        logger.warning(f"生成实体 {entity.name} 的人设失败: {error}")
+        with self._lock:
+            self._failures_in_a_row += 1
+            self._last_failure = explain_failure(error).rstrip("。.") + "。"
+            if failure.kind in _SERVICE_FAILURES and self._failures_in_a_row >= _GIVE_UP_AFTER:
+                self._outage = True
+            if self._outage:
+                return None
+            self.improvised.append(entity.name)
+        return self.generate_profile_from_entity(entity, index, use_llm=False)
+
+    def _outage_message(self, written: int, total: int) -> str:
+        kept = f"已写好的 {written} 个角色都保存着，重试时会接着写，不会重新收费。" if written else ""
+        return (f"模型没能写完角色人设（{written}/{total}）：{self._last_failure}{kept}"
+                "请在「模型预设」中测试连接，然后重试。")
+
+    def save_profiles(self, profiles: List[OasisAgentProfile], file_path: str, platform: str = "reddit") -> None:
+        """OASIS reads a CSV file for Twitter and a JSON file for Reddit."""
+        if platform == "reddit":
+            write_json_atomic(file_path, [profile.to_reddit_format() for profile in profiles])
+            return
+        table = io.StringIO()
+        writer = csv.DictWriter(table, fieldnames=list(profiles[0].to_twitter_format()), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(profile.to_twitter_format() for profile in profiles)
+        write_text_atomic(file_path, table.getvalue())

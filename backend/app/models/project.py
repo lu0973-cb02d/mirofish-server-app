@@ -5,12 +5,13 @@
 
 import os
 import json
+import threading
 import uuid
 import shutil
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from enum import Enum
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from ..config import Config
 from ..utils.atomic_io import write_json_atomic
 
@@ -112,7 +113,27 @@ class ProjectManager:
     
     # 项目存储根目录
     PROJECTS_DIR = os.path.join(Config.UPLOAD_FOLDER, 'projects')
-    
+
+    _locks: Dict[str, threading.RLock] = {}
+    _locks_guard = threading.Lock()
+
+    @classmethod
+    def lock(cls, project_id: str) -> threading.RLock:
+        """检查项目状态再据此改动时要拿着，中间不会有别人插进来"""
+        with cls._locks_guard:
+            return cls._locks.setdefault(project_id, threading.RLock())
+
+    @classmethod
+    def update_project(cls, project_id: str, **changes: Any) -> Optional[Project]:
+        """只改给出的字段。长任务手里的旧副本不能整份存回去，会把这期间改的名字之类冲掉"""
+        with cls.lock(project_id):
+            project = cls.get_project(project_id)
+            if project is not None:
+                for name, value in changes.items():
+                    setattr(project, name, value)
+                cls.save_project(project)
+            return project
+
     @classmethod
     def _ensure_projects_dir(cls):
         """确保项目目录存在"""

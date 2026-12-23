@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import re
 import time
 from pathlib import Path
 
@@ -48,16 +47,9 @@ def _profile_for(payload) -> dict:
     group = "机构/群体" in text
     return {"bio": "用于测试的社交媒体简介。", "persona": "一段连贯的人设描述，用于驱动模拟中的发言。",
             "age": 30 if group else 20, "gender": "other" if group else "female", "mbti": "ISTJ",
-            "country": "中国", "profession": "学生", "interested_topics": ["教务改革", "选课"]}
-
-
-def _agent_configs_for(payload) -> dict:
-    ids = [int(i) for i in re.findall(r'"agent_id":\s*(\d+)', FakeLLM.prompt_text(payload))]
-    return {"agent_configs": [
-        {"agent_id": i, "activity_level": 0.7, "posts_per_hour": 1.0, "comments_per_hour": 2.0,
-         "active_hours": [19, 20, 21, 22], "response_delay_min": 1, "response_delay_max": 10,
-         "sentiment_bias": -0.2, "stance": "opposing" if i % 2 else "neutral", "influence_weight": 1.0}
-        for i in ids]}
+            "country": "中国", "profession": "学生", "interested_topics": ["教务改革", "选课"],
+            "stance": "neutral" if group else "opposing", "sentiment_bias": 0.1 if group else -0.4,
+            "activity_level": 0.3 if group else 0.9, "active_hours": [19, 20, 21, 22]}
 
 
 def install_standard_routes(llm: FakeLLM) -> FakeLLM:
@@ -67,13 +59,12 @@ def install_standard_routes(llm: FakeLLM) -> FakeLLM:
     llm.route("time-config", contains="生成时间模拟配置", respond={
         "total_simulation_hours": 24, "minutes_per_round": 60, "agents_per_hour_min": 1,
         "agents_per_hour_max": 2, "peak_hours": [19, 20, 21, 22], "off_peak_hours": [0, 1, 2, 3, 4, 5],
-        "morning_hours": [6, 7, 8], "work_hours": list(range(9, 19)), "reasoning": "测试用时间配置"})
+        "reasoning": "测试用时间配置"})
     llm.route("event-config", contains="生成事件配置", respond={
-        "hot_topics": ["教务改革", "选课制度"], "narrative_direction": "从质疑逐渐转向理性讨论",
+        "hot_topics": ["教务改革", "选课制度"],
         "initial_posts": [{"content": "学校公布了新的选课方案，大家怎么看？", "poster_type": "Student"},
                           {"content": "方案说明会将于下周举行。", "poster_type": "Professor"}],
         "reasoning": "测试用事件配置"})
-    llm.route("agent-configs", contains="为每个实体生成社交媒体活动配置", respond=_agent_configs_for)
     return llm
 
 

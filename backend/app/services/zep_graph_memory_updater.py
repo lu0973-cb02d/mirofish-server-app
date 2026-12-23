@@ -19,12 +19,13 @@ from ..utils.atomic_io import write_json_atomic
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
 from ..utils.zep import (
-    ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
-    ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
     _retry_after_seconds,
     call_zep_read_with_retry,
     get_zep_client,
     is_retryable_zep_error,
+    zep_failure,
+    ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
+    ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
 )
 
 logger = get_logger('mirofish.zep_graph_memory_updater')
@@ -329,16 +330,7 @@ def _refused(error: BaseException) -> bool:
 
 
 def _explain(error: Optional[BaseException]) -> str:
-    status = getattr(error, "status_code", None)
-    if status == 429:
-        return "Zep 限流或额度用完了"
-    if status in (401, 403):
-        return "Zep 密钥失效或没有权限"
-    if status == 404:
-        return "Zep 上找不到这个图谱"
-    if isinstance(error, (httpx.TransportError, OSError)):
-        return "连不上 Zep"
-    return "Zep 没有确认收到" if error is not None else ""
+    return zep_failure(error) or ("Zep 没有确认收到" if error is not None else "")
 
 
 class _OutOfTime(Exception):

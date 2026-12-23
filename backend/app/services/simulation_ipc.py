@@ -162,11 +162,11 @@ class SimulationIPCClient:
                     response = IPCResponse.from_dict(response_data)
                     
                     # 清理命令和响应文件
-                    try:
-                        os.remove(command_file)
-                        os.remove(response_file)
-                    except OSError:
-                        pass
+                    for finished in (command_file, response_file):
+                        try:
+                            os.remove(finished)
+                        except OSError:  # the script removes its command itself
+                            pass
                     
                     logger.info(f"收到IPC响应: command_id={command_id}, status={response.status.value}")
                     return response

@@ -125,7 +125,7 @@ class SimulationRunState:
     current_round: int = 0
     total_rounds: int = 0
     simulated_hours: int = 0
-    total_simulation_hours: int = 0
+    total_simulation_hours: float = 0  # 按实际要跑的轮数算
     
     # 各平台独立轮次和模拟时间（用于双平台并行显示）
     twitter_current_round: int = 0
@@ -170,8 +170,9 @@ class SimulationRunState:
     graph_missing_count: int = 0
     # 补写图谱时状态临时是 stopping，这里记着写完要回到的状态
     status_after_graph: Optional[str] = None
-    # 正常跑完后自动开始写报告
+    # 开跑时的设置，重新推演时可以沿用：正常跑完后自动写报告；最多调用多少次模型
     auto_report: bool = False
+    max_requests: Optional[int] = None
     
     # 进程ID（用于停止）
     process_pid: Optional[int] = None
@@ -224,6 +225,8 @@ class SimulationRunState:
             "graph_missing_count": self.graph_missing_count,
             "llm_requests": sum(count for count, _ in self.requests.values()),
             "llm_failures": sum(count for _, count in self.requests.values()),
+            "auto_report": self.auto_report,
+            "max_requests": self.max_requests,
             "process_pid": self.process_pid,
         }
     
@@ -235,7 +238,7 @@ class SimulationRunState:
         return result
 
     # 只在 run_state.json 里保存，不给界面
-    _PRIVATE = ("outcomes", "notices", "requests", "status_after_graph", "auto_report")
+    _PRIVATE = ("outcomes", "notices", "requests", "status_after_graph")
 
     def to_stored_dict(self) -> Dict[str, Any]:
         return {**self.to_detail_dict(), **{name: getattr(self, name) for name in self._PRIVATE}}
@@ -414,14 +417,17 @@ class SimulationRunner:
         with open(config_path, 'r', encoding='utf-8') as f:
             config = json.load(f)
         
+        rounds = activity_schedule.total_rounds(config, max_rounds)
+        hours = rounds * activity_schedule.minutes_per_round(config) / 60
         state = SimulationRunState(
             simulation_id=simulation_id,
             runner_status=RunnerStatus.STARTING,
             platform=platform,
-            total_rounds=activity_schedule.total_rounds(config, max_rounds),
-            total_simulation_hours=(config.get("time_config") or {}).get("total_simulation_hours") or 72,
+            total_rounds=rounds,
+            total_simulation_hours=int(hours) if hours == int(hours) else round(hours, 1),
             started_at=datetime.now().isoformat(),
             auto_report=auto_report,
+            max_requests=max_requests,
         )
         state.twitter_running = "twitter" in state.platforms
         state.reddit_running = "reddit" in state.platforms
@@ -1202,6 +1208,14 @@ class SimulationRunner:
             cls._run_states.pop(simulation_id, None)
         logger.info(f"上一次推演的记录已存档: {simulation_id} -> {archive}")
         return archive
+
+    @classmethod
+    def forget(cls, simulation_id: str) -> None:
+        """推演要被删掉：关掉还开着的采访环境，不再记得它"""
+        if cls.get_run_state(simulation_id) is not None:
+            cls.stop_simulation(simulation_id)
+        with cls._claim_lock:
+            cls._run_states.pop(simulation_id, None)
 
     # ============== 引擎退出和重启 ==============
     

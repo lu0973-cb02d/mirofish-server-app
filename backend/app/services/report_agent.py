@@ -10,6 +10,7 @@ Report Agent服务
 """
 
 import os
+import shutil
 import json
 import time
 import re
@@ -20,10 +21,10 @@ from enum import Enum
 
 from ..config import Config
 from ..utils.atomic_io import write_json_atomic, write_text_atomic
+from ..utils.failures import explain_failure
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
-from ..utils.simulation_scripts import failure_text
 from .zep_tools import (
     ZepToolsService, 
     SearchResult, 
@@ -1801,7 +1802,7 @@ class ReportAgent:
         except Exception as e:
             logger.error(t('report.reportGenFailed', error=str(e)))
             report.status = ReportStatus.FAILED
-            report.error = failure_text.explain(e)
+            report.error = explain_failure(e)
             
             # 记录错误日志
             if self.report_logger:
@@ -2613,27 +2614,16 @@ class ReportManager:
     
     @classmethod
     def delete_report(cls, report_id: str) -> bool:
-        """删除报告（整个文件夹）"""
-        import shutil
-        
-        folder_path = cls._get_report_folder(report_id)
-        
-        # 新格式：删除整个文件夹
-        if os.path.exists(folder_path) and os.path.isdir(folder_path):
-            shutil.rmtree(folder_path)
+        """删除报告，新旧两种格式的文件都删"""
+        folder = cls._get_report_folder(report_id)
+        deleted = os.path.isdir(folder)
+        if deleted:
+            shutil.rmtree(folder)
+        for suffix in (".json", ".md"):
+            old_path = os.path.join(cls.REPORTS_DIR, f"{report_id}{suffix}")
+            if os.path.exists(old_path):
+                os.remove(old_path)
+                deleted = True
+        if deleted:
             logger.info(t('report.reportFolderDeleted', reportId=report_id))
-            return True
-        
-        # 兼容旧格式：删除单独的文件
-        deleted = False
-        old_json_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
-        old_md_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.md")
-        
-        if os.path.exists(old_json_path):
-            os.remove(old_json_path)
-            deleted = True
-        if os.path.exists(old_md_path):
-            os.remove(old_md_path)
-            deleted = True
-        
         return deleted

@@ -6,10 +6,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from flask import Flask
 
-from app.api import simulation as simulation_api
+from app import create_app
 from app.models import task as task_module
+from app.models.project import ProjectStatus
+from app.services import preparation
 from app.services.simulation_manager import SimulationStatus
 
 
@@ -52,12 +53,12 @@ def prepare_env(monkeypatch):
     fixture = SimpleNamespace(tasks=tasks, workers=[], reads=[], saves=[], prepare_calls=[],
                               save_hook=None, start_error=None, prepare_error=None)
 
-    def state(identifier):
-        result = SimpleNamespace(simulation_id=identifier, project_id="project-fixture", graph_id="graph-fixture",
+    def state(identifier, project):
+        result = SimpleNamespace(simulation_id=identifier, project_id=project, graph_id=f"graph-of-{project}",
                                  status=SimulationStatus.CREATED, entities_count=0, entity_types=[], error=None)
         result.to_simple_dict = lambda: {"simulation_id": identifier, "status": result.status.value}
         return result
-    fixture.states = {identifier: state(identifier) for identifier in ("sim-a", "sim-b")}
+    fixture.states = {"sim-a": state("sim-a", "project-1"), "sim-b": state("sim-b", "project-2")}
 
     class Manager:
         def get_simulation(self, identifier):
@@ -74,19 +75,15 @@ def prepare_env(monkeypatch):
                 error, fixture.prepare_error = fixture.prepare_error, None
                 raise error
             selected = fixture.states[kwargs["simulation_id"]]
-            kwargs["progress_callback"]("reading", 50, "fixture progress", current=1, total=2)
+            assert any(task["status"] == "processing" for task in tasks.list_tasks())
+            kwargs["progress_callback"]("generating_profiles", 50, "fixture progress", 1, 2)
+            fixture.progress = tasks.list_tasks()[-1]
             selected.status = SimulationStatus.READY
             return selected
 
-    class Reader:
-        def filter_defined_entities(self, **kwargs):
-            fixture.reads.append(("graph", kwargs))
-            assert any(task["status"] == "processing" for task in tasks.list_tasks())
-            return SimpleNamespace(filtered_count=3, entity_types=["Person"])
-
     class DeferredThread:
-        def __init__(self, *, target, daemon):
-            self.target = target
+        def __init__(self, *, target, args, daemon, name):
+            self.target = lambda: target(*args)
             assert daemon is True
 
         def start(self):
@@ -96,35 +93,30 @@ def prepare_env(monkeypatch):
             fixture.workers.append(self.target)
 
     def extracted_text(_cls, project_id):
-        fixture.reads.append(("document", project_id))
+        fixture.reads.append(project_id)
         return "fixture source text"
 
-    monkeypatch.setattr(simulation_api, "_prepare_submission_locks", {})
-    monkeypatch.setattr(simulation_api, "SimulationManager", Manager)
-    monkeypatch.setattr(simulation_api, "ZepEntityReader", Reader)
-    monkeypatch.setattr(simulation_api, "_check_simulation_prepared", lambda identifier: (
+    app = create_app()
+    monkeypatch.setattr(preparation, "SimulationManager", Manager)
+    monkeypatch.setattr(preparation, "check_prepared", lambda identifier: (
         fixture.states[identifier].status == SimulationStatus.READY, {"profiles_count": 3}))
-    monkeypatch.setattr(simulation_api.ProjectManager, "get_project", classmethod(
-        lambda _cls, _identifier: SimpleNamespace(simulation_requirement="fixture requirement")))
-    monkeypatch.setattr(simulation_api.ProjectManager, "get_extracted_text", classmethod(extracted_text))
-    monkeypatch.setattr(task_module, "TaskManager", lambda: tasks)
-    monkeypatch.setattr(threading, "Thread", DeferredThread)
-    fixture.app = Flask(__name__)
+    monkeypatch.setattr(preparation.SimulationRunner, "get_run_state", lambda _identifier: None)
+    monkeypatch.setattr(preparation.ProjectManager, "get_project", classmethod(
+        lambda _cls, identifier: SimpleNamespace(
+            project_id=identifier, graph_id=f"graph-of-{identifier}", status=ProjectStatus.GRAPH_COMPLETED,
+            simulation_requirement="fixture requirement", ontology={})))
+    monkeypatch.setattr(preparation.ProjectManager, "get_extracted_text", classmethod(extracted_text))
+    monkeypatch.setattr(preparation, "TaskManager", lambda: tasks)
+    monkeypatch.setattr(preparation.threading, "Thread", DeferredThread)
 
     def submit(identifier="sim-a", **params):
-        with fixture.app.test_request_context("/api/simulation/prepare", method="POST",
-                                               json={"simulation_id": identifier, **params}):
-            result = simulation_api.prepare_simulation()
-            if isinstance(result, tuple):
-                response, status = result
-            else:
-                response, status = result, result.status_code
-            return response.get_json(), status
+        response = app.test_client().post("/api/simulation/prepare", json={"simulation_id": identifier, **params})
+        return response.get_json(), response.status_code
     fixture.submit = submit
     return fixture
 
 
-def test_task_is_registered_and_request_returns_before_document_or_zep_reads(prepare_env):
+def test_task_is_registered_and_request_returns_before_the_work_starts(prepare_env):
     fixture = prepare_env
     body, status = fixture.submit()
     assert status == 200
@@ -134,9 +126,10 @@ def test_task_is_registered_and_request_returns_before_document_or_zep_reads(pre
     assert fixture.reads == [] and fixture.prepare_calls == []
     assert len(fixture.workers) == 1
     fixture.workers[0]()
-    assert [entry[0] for entry in fixture.reads] == ["document", "graph"]
+    assert fixture.reads == ["project-1"] and fixture.prepare_calls[0]["document_text"] == "fixture source text"
+    assert fixture.progress["progress"] == 10 + 75 * 50 // 100 and fixture.progress["message"].startswith("[2/3]")
+    assert fixture.progress["progress_detail"]["current_item"] == 1
     assert fixture.tasks.records[identifier]["status"] == "completed"
-    assert fixture.states["sim-a"].entities_count == 3
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -255,7 +248,7 @@ def test_state_save_failure_does_not_leave_a_permanent_pending_claim(prepare_env
     assert status == 200 and body["data"]["task_id"] != failed_id
 
 
-def test_submission_lock_is_per_simulation_not_global(prepare_env):
+def test_submissions_of_different_projects_do_not_wait_for_each_other(prepare_env):
     fixture = prepare_env
     claimed = threading.Event()
     release = threading.Event()
