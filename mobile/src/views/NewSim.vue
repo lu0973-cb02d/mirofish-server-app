@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { request, post, get } from '../api.js'
+import { request, post, get, watchProject } from '../api.js'
+import { isNewServer } from '../compat.js'
 import { toast, tick } from '../ui.js'
 
 const router = useRouter()
@@ -13,9 +14,16 @@ const pasted = ref('')
 const phase = ref('')          // '' | analyzing | building
 const error = ref('')
 const model = ref('')
+const auto = ref(false)        // 新服务端会自动建图谱、准备环境
 const fileInput = ref(null)
 
-onMounted(async () => { try { model.value = (await get('/studio-api/status')).active_model.model } catch { /* 忽略 */ } })
+onMounted(async () => {
+  try {
+    const s = await get('/studio-api/status')
+    auto.value = isNewServer(s)
+    model.value = s.active_model.model
+  } catch { /* 忽略 */ }
+})
 
 const OK_EXT = /\.(pdf|md|markdown|txt)$/i
 function pick(e) {
@@ -49,8 +57,9 @@ async function submit() {
       throw e
     }
     phase.value = 'building'
-    try { await post('/api/graph/build', { project_id: res.project_id }, { timeout: 120000 }) }
+    try { await post('/api/graph/build', { project_id: res.project_id, auto_prepare: true }, { timeout: 120000 }) }
     catch (e) { toast('材料已分析好，但开始构建时出错：' + e.message + '。请在详情页点"构建图谱"。', 'bad') }
+    watchProject(res.project_id)
     tick('heavy')
     router.replace('/p/' + res.project_id)
   } catch (e) {
@@ -81,10 +90,10 @@ async function submit() {
           <input ref="fileInput" type="file" multiple accept=".pdf,.md,.markdown,.txt,application/pdf,text/plain,text/markdown" hidden @change="pick">
         </div>
       </div>
-      <div class="card hint rise" style="--i:3">会用当前模型 <b>{{ model || '（未选择）' }}</b>。第 1 步分析材料要几分钟，期间请保持 App 打开；之后的步骤可以离开 App，回来会接着显示进度。</div>
+      <div class="card hint rise" style="--i:3">会用当前模型 <b>{{ model || '（未选择）' }}</b>。第 1 步分析材料要几分钟，期间请保持 App 打开；之后的步骤可以离开 App，回来会接着显示进度。<template v-if="auto">分析完会自动构建图谱、准备环境（都会产生模型费用），准备好后停下，等你确认开跑。</template></div>
       <transition name="grow"><p v-if="error" class="err" role="alert">{{ error }}</p></transition>
       <button class="btn rise" style="--i:4" :disabled="!ready || !!phase">
-        <span v-if="phase" class="spin"></span>{{ phase === 'analyzing' ? '正在分析材料…' : phase === 'building' ? '开始构建图谱…' : '开始第 1 步：构建图谱' }}
+        <span v-if="phase" class="spin"></span>{{ phase === 'analyzing' ? '正在分析材料…' : phase === 'building' ? '开始构建图谱…' : auto ? '开始：自动建图谱和准备环境' : '开始第 1 步：构建图谱' }}
       </button>
     </form>
   </main>
