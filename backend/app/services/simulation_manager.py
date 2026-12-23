@@ -5,7 +5,6 @@ OASIS模拟管理器
 """
 
 import os
-import json
 import shutil
 import uuid
 from typing import Callable, Dict, Any, List, Optional
@@ -14,7 +13,7 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import read_json, read_text, write_json_atomic
 from ..utils.errors import Explained
 from ..utils.failures import explain_failure
 from ..utils.logger import get_logger
@@ -180,8 +179,7 @@ class SimulationManager:
         if not os.path.exists(state_file):
             return None
         
-        with open(state_file, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = read_json(state_file)
         
         state = SimulationState(
             simulation_id=simulation_id,
@@ -386,12 +384,11 @@ class SimulationManager:
 
         if platform == "twitter":
             import csv
+            import io
 
-            with open(profile_path, 'r', encoding='utf-8', newline='') as f:
-                return list(csv.DictReader(f))
+            return list(csv.DictReader(io.StringIO(read_text(profile_path))))
 
-        with open(profile_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return read_json(profile_path)
     
     def get_simulation_config(self, simulation_id: str) -> Optional[Dict[str, Any]]:
         """获取模拟配置"""
@@ -401,8 +398,7 @@ class SimulationManager:
         if not os.path.exists(config_path):
             return None
         
-        with open(config_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return read_json(config_path)
     
     def get_run_instructions(self, simulation_id: str) -> Dict[str, str]:
         """获取运行说明"""

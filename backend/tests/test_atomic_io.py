@@ -3,7 +3,8 @@ import threading
 
 import pytest
 
-from app.utils.atomic_io import write_json_atomic
+from app.utils import atomic_io
+from app.utils.atomic_io import read_json, write_json_atomic
 
 
 def test_writes_readable_json_and_leaves_no_temporary_files(tmp_path):
@@ -38,7 +39,7 @@ def test_concurrent_readers_never_observe_a_partial_document(tmp_path):
     def read():
         while not stop.is_set():
             try:
-                assert json.loads(target.read_text(encoding="utf-8")) == payload
+                assert read_json(target) == payload
             except Exception as error:  # noqa: BLE001 - any failure is the bug
                 errors.append(repr(error))
                 return
@@ -53,3 +54,24 @@ def test_concurrent_readers_never_observe_a_partial_document(tmp_path):
         reader.join()
 
     assert errors == []
+
+
+@pytest.mark.parametrize("windows, expected", [(True, {"round": 3}), (False, None)])
+def test_a_file_that_is_being_replaced_is_waited_for_on_windows(tmp_path, monkeypatch, windows, expected):
+    target = tmp_path / "state.json"
+    write_json_atomic(target, {"round": 3})
+    refused = iter([True, True])
+
+    def refusing(*args, **kwargs):
+        if next(refused, False):
+            raise PermissionError(13, "Permission denied")
+        return open(*args, **kwargs)
+
+    monkeypatch.setattr(atomic_io, "open", refusing, raising=False)
+    monkeypatch.setattr(atomic_io, "_WINDOWS", windows)
+    monkeypatch.setattr(atomic_io, "_DELAY_SECONDS", 0)
+    if expected:
+        assert read_json(target) == expected
+    else:
+        with pytest.raises(PermissionError):
+            read_json(target)

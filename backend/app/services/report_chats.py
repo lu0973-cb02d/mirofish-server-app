@@ -7,7 +7,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import read_json, write_json_atomic
 from ..utils.errors import Refused
 from ..utils.locale import t
 from .report_agent import ReportManager
@@ -65,8 +65,7 @@ def _path(report_id: str) -> str:
 
 def _read(path: str) -> Dict[str, List[Dict[str, Any]]]:
     try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+        return read_json(path)
     except FileNotFoundError:
         return {}
     except ValueError:

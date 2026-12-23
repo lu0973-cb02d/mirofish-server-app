@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 import httpx
 
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import read_json, write_json_atomic
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
 from ..utils.zep import (
@@ -274,8 +274,7 @@ class GraphWrites:
     @classmethod
     def load(cls, directory: str) -> Optional["GraphWrites"]:
         try:
-            with open(os.path.join(directory, cls.FILE), encoding="utf-8") as stored:
-                data = json.load(stored)
+            data = read_json(os.path.join(directory, cls.FILE))
             writes = cls(directory, data["graph_id"])
             for name in ("episodes", "handled", "missing", "stale"):
                 setattr(writes, name, data[name])

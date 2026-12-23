@@ -11,12 +11,38 @@ import json
 import os
 import tempfile
 import time
-from typing import Any
+from typing import Any, Callable
 
-# On Windows ``os.replace`` fails while another handle has the target open
-# without share-delete access, which is how Python opens files for reading.
-_REPLACE_ATTEMPTS = 40
-_REPLACE_DELAY_SECONDS = 0.05
+# Windows refuses to replace a file that is open for reading, and to open one
+# that is being replaced. Either is over in an instant.
+_WINDOWS = os.name == "nt"
+_ATTEMPTS = 40
+_DELAY_SECONDS = 0.05
+
+
+def _patiently(action: Callable[[], Any]) -> Any:
+    for _ in range(_ATTEMPTS - 1 if _WINDOWS else 0):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(_DELAY_SECONDS)
+    return action()
+
+
+def read_text(path: str | os.PathLike[str]) -> str:
+    """Read a file that others may be replacing right now."""
+
+    def read() -> str:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+
+    return _patiently(read)
+
+
+def read_json(path: str | os.PathLike[str]) -> Any:
+    """Decode a JSON file that others may be replacing right now."""
+
+    return json.loads(read_text(path))
 
 
 def write_json_atomic(path: str | os.PathLike[str], data: Any, *, indent: int | None = 2) -> None:
@@ -41,14 +67,7 @@ def write_text_atomic(path: str | os.PathLike[str], text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        for attempt in range(_REPLACE_ATTEMPTS):
-            try:
-                os.replace(handle.name, target)
-                return
-            except PermissionError:
-                if attempt == _REPLACE_ATTEMPTS - 1:
-                    raise
-                time.sleep(_REPLACE_DELAY_SECONDS)
+        _patiently(lambda: os.replace(handle.name, target))
     finally:
         try:
             os.unlink(handle.name)

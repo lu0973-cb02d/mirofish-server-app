@@ -20,7 +20,7 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic, write_text_atomic
+from ..utils.atomic_io import read_json, write_json_atomic, write_text_atomic
 from ..utils.failures import explain_failure
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
@@ -2302,8 +2302,7 @@ class ReportManager:
             return None
         
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+            return read_json(path)
         except ValueError:  # 旧版本写到一半被打断留下的
             return None
     
@@ -2537,8 +2536,7 @@ class ReportManager:
                 return None
         
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+            data = read_json(path)
         except ValueError as error:
             # 旧版本写到一半被打断留下的。当作没有这份报告，否则列报告和引擎启动都会跟着失败
             logger.warning(f"报告信息读不出来: {report_id}, error={error}")

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from zep_cloud import NotFoundError
 
 from ..config import Config
+from ..utils.atomic_io import read_json, read_text
 from ..utils.logger import get_logger
 from ..utils.llm_client import LLMClient
 from ..utils.locale import get_locale, t
@@ -1501,6 +1502,7 @@ class ZepToolsService:
         """加载模拟的Agent人设文件"""
         import os
         import csv
+        import io
         
         # 构建人设文件路径
         sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
@@ -1511,8 +1513,7 @@ class ZepToolsService:
         reddit_profile_path = os.path.join(sim_dir, "reddit_profiles.json")
         if os.path.exists(reddit_profile_path):
             try:
-                with open(reddit_profile_path, 'r', encoding='utf-8') as f:
-                    profiles = json.load(f)
+                profiles = read_json(reddit_profile_path)
                 logger.info(t("console.loadedRedditProfiles", count=len(profiles)))
                 return profiles
             except Exception as e:
@@ -1522,17 +1523,15 @@ class ZepToolsService:
         twitter_profile_path = os.path.join(sim_dir, "twitter_profiles.csv")
         if os.path.exists(twitter_profile_path):
             try:
-                with open(twitter_profile_path, 'r', encoding='utf-8') as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        # CSV格式转换为统一格式
-                        profiles.append({
-                            "realname": row.get("name", ""),
-                            "username": row.get("username", ""),
-                            "bio": row.get("description", ""),
-                            "persona": row.get("user_char", ""),
-                            "profession": "未知"
-                        })
+                for row in csv.DictReader(io.StringIO(read_text(twitter_profile_path))):
+                    # CSV格式转换为统一格式
+                    profiles.append({
+                        "realname": row.get("name", ""),
+                        "username": row.get("username", ""),
+                        "bio": row.get("description", ""),
+                        "persona": row.get("user_char", ""),
+                        "profession": "未知"
+                    })
                 logger.info(t("console.loadedTwitterProfiles", count=len(profiles)))
                 return profiles
             except Exception as e:

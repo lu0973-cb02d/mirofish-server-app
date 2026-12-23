@@ -18,7 +18,7 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import read_json, write_json_atomic
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
 from ..utils.simulation_scripts import activity_schedule, failure_text
@@ -357,8 +357,8 @@ class SimulationRunner:
     def _load_run_state(cls, simulation_id: str) -> Optional[SimulationRunState]:
         """从文件加载运行状态"""
         try:
-            with open(os.path.join(cls._directory(simulation_id), "run_state.json"), encoding='utf-8') as f:
-                return SimulationRunState.from_stored_dict(simulation_id, json.load(f))
+            stored = read_json(os.path.join(cls._directory(simulation_id), "run_state.json"))
+            return SimulationRunState.from_stored_dict(simulation_id, stored)
         except FileNotFoundError:
             return None
         except Exception as e:
@@ -418,8 +418,7 @@ class SimulationRunner:
             raise ValueError("推演环境还没准备好，请先准备环境。")
         if enable_graph_memory_update and not graph_id:
             raise ValueError("启用图谱记忆更新时必须提供 graph_id")
-        with open(config_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+        config = read_json(config_path)
         
         rounds = activity_schedule.total_rounds(config, max_rounds)
         hours = rounds * activity_schedule.minutes_per_round(config) / 60
@@ -1330,19 +1329,15 @@ class SimulationRunner:
         """把仍写着"在运行"的采访环境状态改为已关闭。返回是否改动了。"""
         path = os.path.join(cls.RUN_STATE_DIR, simulation_id, "env_status.json")
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+            data = read_json(path)
         except (OSError, ValueError):
             return False
         if not isinstance(data, dict) or data.get("status") != "alive":
             return False
         data.update(status="stopped", twitter_available=False, reddit_available=False,
                     timestamp=datetime.now().isoformat())
-        temp = path + ".tmp"
         try:
-            with open(temp, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            os.replace(temp, path)
+            write_json_atomic(path, data)
         except OSError as error:
             logger.warning("更新采访环境状态失败: simulation_id=%s, error=%s", simulation_id, error)
             return False
@@ -1484,8 +1479,7 @@ class SimulationRunner:
             return default_status
         
         try:
-            with open(status_file, 'r', encoding='utf-8') as f:
-                status = json.load(f)
+            status = read_json(status_file)
             return {
                 "status": status.get("status", "stopped"),
                 "twitter_available": status.get("twitter_available", False),
@@ -1654,8 +1648,7 @@ class SimulationRunner:
         if not os.path.exists(config_path):
             raise ValueError(f"模拟配置不存在: {simulation_id}")
 
-        with open(config_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+        config = read_json(config_path)
 
         agent_configs = config.get("agent_configs", [])
         if not agent_configs:

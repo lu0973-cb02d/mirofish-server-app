@@ -1,6 +1,5 @@
 """Preparing a simulation: from the button, or by itself when the graph is done."""
 
-import json
 import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple
@@ -8,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..config import Config
 from ..models.project import Project, ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
+from ..utils.atomic_io import read_json
 from ..utils.errors import Refused
 from ..utils.failures import explain_failure
 from ..utils.locale import get_locale, set_locale, t
@@ -30,8 +30,7 @@ def check_prepared(simulation_id: str, platform: str = "parallel") -> Tuple[bool
     """Whether everything a run on ``platform`` needs is there, and what there is."""
     directory = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
     try:
-        with open(os.path.join(directory, "state.json"), encoding="utf-8") as handle:
-            state = json.load(handle)
+        state = read_json(os.path.join(directory, "state.json"))
     except FileNotFoundError:
         return False, {"reason": "没有这场推演"}
     except (OSError, ValueError) as error:

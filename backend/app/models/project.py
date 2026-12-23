@@ -4,7 +4,6 @@
 """
 
 import os
-import json
 import threading
 import uuid
 import shutil
@@ -13,7 +12,7 @@ from typing import Dict, Any, List, Optional
 from enum import Enum
 from dataclasses import dataclass, field
 from ..config import Config
-from ..utils.atomic_io import write_json_atomic
+from ..utils.atomic_io import read_json, write_json_atomic
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.project')
@@ -221,10 +220,7 @@ class ProjectManager:
         if not os.path.exists(meta_path):
             return None
         
-        with open(meta_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        return Project.from_dict(data)
+        return Project.from_dict(read_json(meta_path))
     
     @classmethod
     def list_projects(cls, limit: Optional[int] = 50) -> List[Project]:

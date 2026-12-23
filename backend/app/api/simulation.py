@@ -22,6 +22,7 @@ from ..services.simulation_runner import (
 from ..services.report_agent import ReportManager
 from ..services.report_jobs import active_report_task
 from ..services.zep_graph_memory_updater import GraphWrites
+from ..utils.atomic_io import read_json, read_text
 from ..utils.simulation_scripts import activity_schedule
 from ..utils.logger import get_logger
 from ..utils.locale import t
@@ -537,8 +538,8 @@ def get_simulation_profiles_realtime(simulation_id: str):
             }
         }
     """
-    import json
     import csv
+    import io
     from datetime import datetime
     
     platform = request.args.get('platform') or _get_default_platform(simulation_id)
@@ -570,13 +571,10 @@ def get_simulation_profiles_realtime(simulation_id: str):
         
         try:
             if platform == "reddit":
-                with open(profiles_file, 'r', encoding='utf-8') as f:
-                    profiles = json.load(f)
+                profiles = read_json(profiles_file)
             else:
-                with open(profiles_file, 'r', encoding='utf-8') as f:
-                    reader = csv.DictReader(f)
-                    profiles = list(reader)
-        except (json.JSONDecodeError, Exception) as e:
+                profiles = list(csv.DictReader(io.StringIO(read_text(profiles_file))))
+        except Exception as e:
             logger.warning(f"读取 profiles 文件失败（可能正在写入中）: {e}")
             profiles = []
     
@@ -589,12 +587,11 @@ def get_simulation_profiles_realtime(simulation_id: str):
     state_file = os.path.join(sim_dir, "state.json")
     if os.path.exists(state_file):
         try:
-            with open(state_file, 'r', encoding='utf-8') as f:
-                state_data = json.load(f)
-                status = state_data.get("status", "")
-                is_generating = status == "preparing"
-                total_expected = state_data.get("entities_count")
-                error = state_data.get("error")
+            state_data = read_json(state_file)
+            status = state_data.get("status", "")
+            is_generating = status == "preparing"
+            total_expected = state_data.get("entities_count")
+            error = state_data.get("error")
         except Exception:
             pass
     
@@ -639,7 +636,6 @@ def get_simulation_config_realtime(simulation_id: str):
             }
         }
     """
-    import json
     from datetime import datetime
     
     # 获取模拟目录
@@ -665,9 +661,8 @@ def get_simulation_config_realtime(simulation_id: str):
         file_modified_at = datetime.fromtimestamp(file_stat.st_mtime).isoformat()
         
         try:
-            with open(config_file, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-        except (json.JSONDecodeError, Exception) as e:
+            config = read_json(config_file)
+        except Exception as e:
             logger.warning(f"读取 config 文件失败（可能正在写入中）: {e}")
             config = None
     
@@ -682,24 +677,23 @@ def get_simulation_config_realtime(simulation_id: str):
     state_file = os.path.join(sim_dir, "state.json")
     if os.path.exists(state_file):
         try:
-            with open(state_file, 'r', encoding='utf-8') as f:
-                state_data = json.load(f)
-                status = state_data.get("status", "")
-                error = state_data.get("error")
-                is_generating = status == "preparing"
-                profiles_generated = state_data.get("profiles_generated", False)
-                config_generated = state_data.get("config_generated", False)
-                
-                # 判断当前阶段
-                if is_generating:
-                    if profiles_generated:
-                        generation_stage = "generating_config"
-                    else:
-                        generation_stage = "generating_profiles"
-                elif status == "ready":
-                    generation_stage = "completed"
-                elif status == "failed":
-                    generation_stage = "failed"
+            state_data = read_json(state_file)
+            status = state_data.get("status", "")
+            error = state_data.get("error")
+            is_generating = status == "preparing"
+            profiles_generated = state_data.get("profiles_generated", False)
+            config_generated = state_data.get("config_generated", False)
+            
+            # 判断当前阶段
+            if is_generating:
+                if profiles_generated:
+                    generation_stage = "generating_config"
+                else:
+                    generation_stage = "generating_profiles"
+            elif status == "ready":
+                generation_stage = "completed"
+            elif status == "failed":
+                generation_stage = "failed"
         except Exception:
             pass
     
