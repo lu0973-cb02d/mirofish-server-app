@@ -275,6 +275,48 @@ def test_pending_task_counts_only_while_service_runs(server):
     assert server.install("v2").returncode == 0
 
 
+def test_graph_writing_counts_although_the_simulation_process_has_exited(server):
+    installed(server)
+    server.start_task()
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    run = server.path("var/lib/mirofish/data/backend/uploads/simulations/sim_1/run_state.json")
+    run.write_text(json.dumps({"runner_status": "stopping", "process_pid": finished.pid}))
+
+    assert "有 1 个任务正在运行" in server.install("v2").stderr
+    # 服务没在运行时，写图谱的线程一定不在了
+    (server.fake / "active").unlink()
+    assert server.install("v2").returncode == 0
+
+
+def test_task_started_during_dependency_install_blocks_the_switch(server):
+    installed(server)
+    uploads = server.path("var/lib/mirofish/data/backend/uploads/tasks")
+    uv = server.bin / "uv"
+    uv.write_text(uv.read_text(encoding="utf-8")
+                  + f"mkdir -p '{uploads}' && echo '{{\"status\": \"processing\"}}' > '{uploads}/a.json'\n",
+                  encoding="utf-8")
+
+    result = server.install("v2")
+    assert result.returncode != 0 and "有 1 个任务正在运行" in result.stderr
+    assert server.read("opt/mirofish/app/VERSION") == "v1"
+    assert not any(c.startswith("systemctl stop") for c in server.calls())
+
+
+def test_second_interrupt_does_not_cut_the_rollback_short(server):
+    installed(server)
+    systemctl = server.bin / "systemctl"
+    # 每次停服务时都发一次 Ctrl-C：第一次触发回退，第二次落在回退过程中
+    systemctl.write_text(systemctl.read_text(encoding="utf-8") + '[ "$1" != stop ] || kill -INT $PPID\n',
+                         encoding="utf-8")
+
+    result = server.install("v2", "--skip-model")
+    assert result.returncode != 0
+    assert "服务运行正常" in result.stderr
+    assert "systemctl restart mirofish-studio" in server.calls()
+    assert server.read("opt/mirofish/app/VERSION") == "v1"
+
+
 @pytest.mark.parametrize("answer,updated", [("y", True), ("", False)])
 def test_running_task_asks_in_terminal(server, answer, updated):
     import pty

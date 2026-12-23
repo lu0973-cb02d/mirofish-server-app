@@ -54,7 +54,7 @@ check_inputs() {
   command -v python3 >/dev/null || die "缺少 python3，请先运行 apt-get install -y python3。"
 }
 
-# 输出正在跑的任务数。任务记录是引擎进程里的线程，服务没在运行时它们一定不在跑。
+# 输出正在跑的任务数。任务记录和写图谱都是引擎进程里的线程，服务没在运行时它们一定不在跑。
 count_running_tasks() {
   local active=0
   if systemctl is-active --quiet mirofish-studio 2>/dev/null; then active=1; fi
@@ -85,7 +85,10 @@ def alive(pid):
 count = 0
 for path in uploads.glob("simulations/*/run_state.json"):
     state = read(path)
-    if state.get("runner_status") in ("starting", "running", "paused", "stopping") and alive(state.get("process_pid")):
+    status = state.get("runner_status")
+    # 整理、补写图谱时推演进程已经退出，不能只看进程号
+    if ((status == "stopping" and active)
+            or (status in ("starting", "running", "paused", "stopping") and alive(state.get("process_pid")))):
         count += 1
 if active:
     count += sum(read(p).get("status") in ("pending", "processing") for p in uploads.glob("tasks/*.json"))
@@ -333,6 +336,8 @@ rollback() {
 on_exit() {
   local code=$?
   trap - EXIT
+  # 回退到一半再按 Ctrl-C 或断开连接，会停在新旧版本之间
+  trap '' INT TERM HUP PIPE
   set +e
   if [ "$code" != 0 ] && [ "$COMMITTED" = 0 ]; then
     [ "$NGINX_CHANGED" = 0 ] || restore_nginx

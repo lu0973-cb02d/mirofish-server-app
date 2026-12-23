@@ -185,7 +185,7 @@ class ModelRouter:
         if self._preferred_port:
             try:
                 server = make_server("127.0.0.1", self._preferred_port, self._wsgi, threaded=True)
-            except OSError:
+            except (OSError, SystemExit):  # Werkzeug exits the program when the port is taken
                 server = None
         if server is None:
             server = make_server("127.0.0.1", 0, self._wsgi, threaded=True)

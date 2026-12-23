@@ -30,6 +30,7 @@ MIN_APP_API = 1
 # because httpx would rewrite "..", "#" or "?" into a different engine route.
 _SEGMENT = r"[A-Za-z0-9_-]+"
 _MODEL_POSTS = re.compile(r"graph/ontology/generate|report/chat|simulation/interview(?:/batch|/all|/history)?")
+_CHAT_THREAD = re.compile(rf"report/{_SEGMENT}/chats/{_SEGMENT}")
 _PLAIN_POSTS = re.compile(
     rf"report/generate/status|report/tools(?:/{_SEGMENT})+|report/{_SEGMENT}/chats(?:/{_SEGMENT})+"
     r"|simulation/(?:prepare/status|env-status|close-env|stop)")
@@ -41,7 +42,7 @@ def needs_submission_gate(method, path):
     Unknown writes are gated: a new endpoint may register a background task.
     """
     method = method.upper()
-    if method in {"GET", "HEAD", "OPTIONS"}:
+    if method in {"GET", "HEAD", "OPTIONS"} or (method == "DELETE" and _CHAT_THREAD.fullmatch(path)):
         return False
     return not (method == "POST" and (_MODEL_POSTS.fullmatch(path) or _PLAIN_POSTS.fullmatch(path)))
 

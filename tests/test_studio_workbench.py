@@ -48,7 +48,8 @@ ENDPOINT_ERROR = "接口地址换了主机，请重新填写 API Key。已保存
     ("POST", "graph/build", True, False),
     ("POST", "something/brand-new", True, False),
     ("DELETE", "report/report_ab12", True, False),
-    ("DELETE", "report/report_ab12/chats/chat-1", True, False),
+    ("DELETE", "report/report_ab12/chats/chat-1", False, False),
+    ("DELETE", "graph/project/proj_ab12", True, False),
     ("PUT", "report/chat", True, False),
     ("PATCH", "simulation/stop", True, False),
     # Anything httpx could rewrite into another route stays gated.
