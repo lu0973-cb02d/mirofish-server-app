@@ -17,7 +17,7 @@ public class WatchesTest {
     private static JSONObject project(String id, String sim, String run, String report) throws Exception {
         return new JSONObject().put("project_id", id).put("name", "项目 " + id).put("status", "graph_completed")
             .put("simulation_id", "sim_1").put("simulation_status", sim)
-            .put("simulation_run_status", run == null ? JSONObject.NULL : run)
+            .put("simulation_run_status", run == null ? JSONObject.NULL : run).put("simulation_auto_report", run != null)
             .put("report_id", report == null ? JSONObject.NULL : "report_1")
             .put("report_status", report == null ? JSONObject.NULL : report);
     }
@@ -27,7 +27,7 @@ public class WatchesTest {
     }
 
     @Test public void tellsEachThingOnceAndStopsAtTheEnd() throws Exception {
-        Watches.Review ready = look(Watches.start(SERVER, true, NOW), NOW,
+        Watches.Review ready = look(Watches.start(SERVER, NOW), NOW,
             project("b", "running", "running", null), project("a", "ready", null, null));
         assertEquals("项目 a", ready.name);
         assertEquals("环境已准备好，等你开跑", ready.text);
@@ -42,25 +42,25 @@ public class WatchesTest {
 
     @Test public void waitsForTheAutomaticReport() throws Exception {
         JSONObject finished = project("a", "completed", "completed", null);
-        Watches.Review first = look(Watches.start(SERVER, true, NOW), NOW, finished);
+        Watches.Review first = look(Watches.start(SERVER, NOW), NOW, finished);
         assertNull(first.text);
         Watches.Review soon = look(first.next, NOW + 9 * MINUTE, finished);
         assertNull(soon.text);
         Watches.Review late = look(soon.next, NOW + 10 * MINUTE, finished);
         assertEquals("推演已完成，报告还没开始写", late.text);
         assertNull(late.next);
-        assertEquals("推演已完成", look(Watches.start(SERVER, false, NOW), NOW, finished).text);
+        assertEquals("推演已完成", look(Watches.start(SERVER, NOW), NOW, finished.put("simulation_auto_report", false)).text);
     }
 
     @Test public void dropsWhatIsNoLongerThere() throws Exception {
         JSONObject running = project("a", "running", "running", null);
-        assertNotNull(look(Watches.start(SERVER, true, NOW), NOW, running).next);
-        assertNull(look(Watches.start(SERVER, true, NOW), NOW, project("b", "running", "running", null)).next);
-        assertNull(look(Watches.start("https://other.example", true, NOW), NOW, running).next);
+        assertNotNull(look(Watches.start(SERVER, NOW), NOW, running).next);
+        assertNull(look(Watches.start(SERVER, NOW), NOW, project("b", "running", "running", null)).next);
+        assertNull(look(Watches.start("https://other.example", NOW), NOW, running).next);
     }
 
     @Test public void givesUpAfterTwoDays() throws Exception {
-        String watch = Watches.start(SERVER, true, NOW);
+        String watch = Watches.start(SERVER, NOW);
         assertFalse(Watches.over(watch, NOW + 47 * 60 * MINUTE));
         assertTrue(Watches.over(watch, NOW + 49 * 60 * MINUTE));
         assertTrue(Watches.over("写坏了", NOW));

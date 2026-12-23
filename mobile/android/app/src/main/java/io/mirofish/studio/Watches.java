@@ -15,8 +15,8 @@ final class Watches {
         Review(String next, String name, String text) { this.next = next; this.name = name; this.text = text; }
     }
 
-    static String start(String server, boolean autoReport, long now) throws JSONException {
-        return new JSONObject().put("server", server).put("autoReport", autoReport).put("until", now + MAX_MS).toString();
+    static String start(String server, long now) throws JSONException {
+        return new JSONObject().put("server", server).put("until", now + MAX_MS).toString();
     }
 
     static boolean over(String watch, long now) {
@@ -34,7 +34,7 @@ final class Watches {
         RunState.Event event = RunState.of(text(p, "status"), !text(p, "simulation_id").isEmpty(),
             text(p, "simulation_status"), text(p, "simulation_run_status"),
             text(p, "report_id").isEmpty() ? "" : text(p, "report_status"),
-            state.getBoolean("autoReport"), since == 0 ? 0 : now - since);
+            p.optBoolean("simulation_auto_report"), since == 0 ? 0 : now - since);
         state.put("since", event == RunState.Event.AWAIT_REPORT ? (since == 0 ? now : since) : 0);
         boolean tell = event.text != null && !event.name().equals(state.optString("told"));
         if (tell) state.put("told", event.name());

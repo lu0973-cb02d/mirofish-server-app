@@ -37,8 +37,8 @@ public class RunWorker extends Worker {
         return found;
     }
 
-    static synchronized void watch(Context context, String server, String id, boolean autoReport) throws JSONException {
-        store(context).edit().putString(id, Watches.start(server, autoReport, System.currentTimeMillis())).commit();
+    static synchronized void watch(Context context, String server, String id) throws JSONException {
+        store(context).edit().putString(id, Watches.start(server, System.currentTimeMillis())).commit();
         schedule(context, ExistingWorkPolicy.REPLACE);
     }
 

@@ -263,6 +263,15 @@ def test_records_say_when_a_finished_simulation_is_prepared_again(workbench):
     assert server.record_inventory(workbench.root)["projects"][0]["simulation_status"] == "completed"
 
 
+@pytest.mark.parametrize(("run", "told"), [({"auto_report": True}, True), ({"auto_report": False}, False), ({}, False), (None, False)])
+def test_records_say_whether_a_report_follows_by_itself(workbench, run, told):
+    write_json(workbench.root, "backend/uploads/projects/p1/project.json", {"project_id": "p1"})
+    write_json(workbench.root, "backend/uploads/simulations/s1/state.json", {"simulation_id": "s1", "project_id": "p1"})
+    if run is not None:
+        write_json(workbench.root, "backend/uploads/simulations/s1/run_state.json", {"runner_status": "running", **run})
+    assert server.record_inventory(workbench.root)["projects"][0]["simulation_auto_report"] is told
+
+
 def archives(workbench, *names):
     folder = workbench.root / "record_backups"
     folder.mkdir(exist_ok=True)

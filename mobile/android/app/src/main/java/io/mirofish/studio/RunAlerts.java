@@ -55,7 +55,7 @@ public class RunAlerts extends Plugin {
         }
         String server = getContext().getSharedPreferences("CapacitorStorage", 0).getString("server", "");
         try {
-            RunWorker.watch(getContext(), server, id, call.getBoolean("autoReport", false));
+            RunWorker.watch(getContext(), server, id);
             call.resolve();
         } catch (org.json.JSONException e) {
             call.reject(e.getMessage());
