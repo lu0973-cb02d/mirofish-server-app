@@ -54,7 +54,7 @@ check_inputs() {
   command -v python3 >/dev/null || die "缺少 python3，请先运行 apt-get install -y python3。"
 }
 
-# 输出正在跑的任务数。任务记录和写图谱都是引擎进程里的线程，服务没在运行时它们一定不在跑。
+# 输出正在跑的任务数和还能采访角色的推演数。任务记录和写图谱都是引擎进程里的线程，服务没在运行时它们一定不在跑。
 count_running_tasks() {
   local active=0
   if systemctl is-active --quiet mirofish-studio 2>/dev/null; then active=1; fi
@@ -82,7 +82,7 @@ def alive(pid):
         return False
     return True
 
-count = 0
+count = interviews = 0
 for path in uploads.glob("simulations/*/run_state.json"):
     state = read(path)
     status = state.get("runner_status")
@@ -90,16 +90,21 @@ for path in uploads.glob("simulations/*/run_state.json"):
     if ((status == "stopping" and active)
             or (status in ("starting", "running", "paused", "stopping") and alive(state.get("process_pid")))):
         count += 1
+    elif read(path.with_name("env_status.json")).get("status") == "alive" and alive(state.get("process_pid")):
+        interviews += 1
 if active:
     count += sum(read(p).get("status") in ("pending", "processing") for p in uploads.glob("tasks/*.json"))
-print(count)
+print(count, interviews)
 PY
 }
 
 check_running_tasks() {
   [ "$TASKS_CONFIRMED" = 0 ] || return 0
-  local count answer=""
+  local count interviews answer=""
   count="$(count_running_tasks)" || die "无法检查是否有任务在运行。"
+  interviews="${count#* }" count="${count% *}"
+  # WORK 有值说明是第二次检查，不重复提醒
+  [ "$interviews" = 0 ] || [ -n "$WORK" ] || warn "有 $interviews 场推演现在还能采访角色，更新后要重新推演才能再采访。"
   [ "$count" != 0 ] || return 0
   if [ "$FORCE" = 1 ]; then
     warn "有 $count 个任务正在运行，按 --force 继续更新。"
@@ -146,6 +151,9 @@ sync_dependencies() {
   say "安装 Python 依赖"
   (cd "$NEW/backend" && uv sync --frozen --python 3.12 --no-dev) || die "Python 依赖安装失败，请检查网络和磁盘空间。"
   choose_torch_index
+  if [ -z "$TORCH_INDEX" ] && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+    warn "检测到 NVIDIA 显卡，这次装的是 CPU 版 torch，推演照常可用。要用显卡，请看脚本开头的 MIROFISH_TORCH_INDEX。"
+  fi
   [ -n "$TORCH_INDEX" ] && [ "$TORCH_INDEX" != none ] || return 0
   local version
   version="$(sed -n '/^name = "torch"$/{n;s/^version = "\([^"+]*\).*/\1/p;q;}' "$NEW/backend/uv.lock")"
@@ -154,6 +162,13 @@ sync_dependencies() {
   uv pip install --python "$NEW/backend/.venv/bin/python" --index "$TORCH_INDEX" \
     --reinstall-package torch "torch==$version" ||
     die "显卡版 torch 安装失败，请确认 $TORCH_INDEX 里有 $version 版本。"
+}
+
+# 工作台能响应不代表引擎能启动，所以趁旧版本还在跑，先把新引擎加载一遍
+check_engine() {
+  say "检查新版本的引擎"
+  (cd "$NEW/backend" && MIROFISH_DATA_ROOT="$WORK/data" .venv/bin/python -c 'import app.api, torch') ||
+    die "新版本的引擎加载失败，原因见上面的报错。现有服务没有改动。"
 }
 
 node_ok() {
@@ -401,6 +416,7 @@ main() {
   prepare_system
   unpack
   sync_dependencies
+  check_engine
   say "构建网页"
   build_web || { warn "网页版没有构建成功，手机 App 不受影响，安装继续。"; placeholder_web; }
   chown -R root:root "$NEW"

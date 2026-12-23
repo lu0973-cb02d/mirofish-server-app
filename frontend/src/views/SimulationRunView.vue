@@ -58,8 +58,6 @@
           :projectData="projectData"
           :graphData="graphData"
           :systemLogs="systemLogs"
-          @go-back="handleGoBack"
-          @next-step="handleNextStep"
           @add-log="addLog"
           @update-status="updateStatus"
         />
@@ -74,7 +72,7 @@ import { useRoute, useRouter } from 'vue-router'
 import GraphPanel from '../components/GraphPanel.vue'
 import Step3Simulation from '../components/Step3Simulation.vue'
 import { getProject, getGraphData } from '../api/graph'
-import { getSimulation, getSimulationConfig, stopSimulation, closeSimulationEnv, getEnvStatus } from '../api/simulation'
+import { getSimulation, getSimulationConfig } from '../api/simulation'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import { readRunSettings } from '../utils/runStatus'
 import { useI18n } from 'vue-i18n'
@@ -153,67 +151,6 @@ const toggleMaximize = (target) => {
   } else {
     viewMode.value = target
   }
-}
-
-const handleGoBack = async () => {
-  // 整理图谱时直接返回：关闭采访环境或再停一次，都可能打断整理
-  if (currentStatus.value === 'organizing') {
-    router.push({ name: 'Simulation', params: { simulationId: currentSimulationId.value } })
-    return
-  }
-  if (!window.confirm('返回环境设置会结束当前推演及采访环境，已产生的记录会保留。确定返回？')) return
-  // 在返回 Step 2 之前，先关闭正在运行的模拟
-  addLog(t('log.preparingGoBack'))
-  
-  // 停止轮询
-  stopGraphRefresh()
-  
-  try {
-    // 先尝试优雅关闭模拟环境
-    const envStatusRes = await getEnvStatus({ simulation_id: currentSimulationId.value })
-    
-    if (envStatusRes.success && envStatusRes.data?.env_alive) {
-      addLog(t('log.closingSimEnv'))
-      try {
-        await closeSimulationEnv({ 
-          simulation_id: currentSimulationId.value,
-          timeout: 10
-        })
-        addLog(t('log.simEnvClosed'))
-      } catch (closeErr) {
-        addLog(t('log.closeSimEnvFailed'))
-        try {
-          await stopSimulation({ simulation_id: currentSimulationId.value })
-          addLog(t('log.simForceStopSuccess'))
-        } catch (stopErr) {
-          addLog(t('log.forceStopFailed', { error: stopErr.message }))
-        }
-      }
-    } else {
-      // 环境未运行，检查是否需要停止进程
-      if (currentStatus.value === 'processing') {
-        addLog(t('log.stoppingSimProcess'))
-        try {
-          await stopSimulation({ simulation_id: currentSimulationId.value })
-          addLog(t('log.simStopped'))
-        } catch (err) {
-          // 202：已经停下，正在整理图谱，不是失败
-          addLog(err.pending ? err.message : t('log.stopSimFailed', { error: err.message }))
-        }
-      }
-    }
-  } catch (err) {
-    addLog(t('log.checkStatusFailed', { error: err.message }))
-  }
-  
-  // 返回到 Step 2 (环境搭建)
-  router.push({ name: 'Simulation', params: { simulationId: currentSimulationId.value } })
-}
-
-const handleNextStep = () => {
-  // Step3Simulation 组件会直接处理报告生成和路由跳转
-  // 这个方法仅作为备用
-  addLog(t('log.enterStep4'))
 }
 
 // --- Data Logic ---

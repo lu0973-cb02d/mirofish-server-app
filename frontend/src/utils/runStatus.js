@@ -59,10 +59,15 @@ export const settingsQuery = ({ platform, maxRounds, maxRequests, autoReport }) 
   ...(autoReport === false && { autoReport: '0' })
 })
 
-// 地址栏里有平台，说明是从第二步带过来的选择；否则沿用上一次推演的平台和轮数
+// 地址栏里有平台，说明是从第二步带过来的选择；否则沿用上一次推演的设置
 export const rerunSettings = (settings, data) => settings.platform
   ? settings
-  : { ...settings, platform: data.platform || 'parallel', maxRounds: settings.maxRounds || positiveInt(data.total_rounds) }
+  : {
+      platform: data.platform || 'parallel',
+      maxRounds: settings.maxRounds || positiveInt(data.total_rounds),
+      maxRequests: settings.maxRequests || positiveInt(data.max_requests),
+      autoReport: settings.autoReport && data.auto_report !== false
+    }
 
 export const startParams = (simulationId, settings, force) => ({
   simulation_id: simulationId,
@@ -74,7 +79,10 @@ export const startParams = (simulationId, settings, force) => ({
   ...(force && { force: true })
 })
 
-export const rerunConfirmText = ({ platform, maxRounds }, t) => t('step3.rerunConfirm', {
-  platform: t({ twitter: 'step2.platformTwitterOnly', reddit: 'step2.platformRedditOnly' }[platform] || 'step2.platformBoth'),
-  rounds: maxRounds ? t('step3.rerunRounds', { rounds: maxRounds }) : t('step3.rerunAllRounds')
+export const rerunConfirmText = ({ platform, maxRounds, maxRequests }, t) => t('step3.rerunConfirm', {
+  settings: [
+    t({ twitter: 'step2.platformTwitterOnly', reddit: 'step2.platformRedditOnly' }[platform] || 'step2.platformBoth'),
+    maxRounds ? t('step3.rerunRounds', { rounds: maxRounds }) : t('step3.rerunAllRounds'),
+    ...(maxRequests ? [t('step3.rerunRequests', { count: maxRequests })] : [])
+  ].join(' · ')
 })

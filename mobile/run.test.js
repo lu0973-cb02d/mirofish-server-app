@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm, canRerun } from './src/run.js'
+import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm, canRerun, lastSettings } from './src/run.js'
 
 test('status text', () => {
   assert.deepEqual(platformsOf({ platform: 'reddit' }), ['reddit'])
@@ -41,4 +41,10 @@ test('old server only re-runs a failed run', () => {
   assert.equal(canRerun('fail', false), true)
   assert.equal(canRerun('done', true), true)
   assert.equal(canRerun('run', true), false)
+})
+
+test('a rerun starts from the last settings', () => {
+  assert.deepEqual(lastSettings({ platform: 'reddit', total_rounds: 8, max_requests: 300, auto_report: false }, 72),
+    { platform: 'reddit', rounds: 8, maxRequests: '300', autoReport: false })
+  assert.deepEqual(lastSettings(null, 72), { platform: 'parallel', rounds: 72, maxRequests: '', autoReport: true })
 })

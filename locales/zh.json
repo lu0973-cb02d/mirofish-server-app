@@ -228,9 +228,10 @@
     "copied": "已复制",
     "copyFailed": "复制失败，请手动选中",
     "noActions": "没有可显示的行动记录。",
-    "rerunConfirm": "重新推演？\n旧记录会移到存档，不会删除。\n旧报告会标为过期，仍可查看。\n会重新产生模型费用。\n角色人设不用重做。\n沿用：{platform}，{rounds}。",
+    "rerunConfirm": "重新推演？\n旧记录会移到存档，不会删除。\n旧报告会标为过期，仍可查看。\n会重新产生模型费用。\n角色人设不用重做。\n沿用：{settings}",
     "rerunRounds": "最多 {rounds} 轮",
-    "rerunAllRounds": "全部轮次"
+    "rerunAllRounds": "全部轮次",
+    "rerunRequests": "最多调用 {count} 次模型"
   },
   "step4": {
     "generatingSection": "正在生成{title}...",
@@ -476,17 +477,6 @@
     "preparingScripts": "准备模拟脚本"
   },
   "log": {
-    "preparingGoBack": "准备返回 Step 2，正在关闭模拟...",
-    "closingSimEnv": "正在关闭模拟环境...",
-    "simEnvClosed": "✓ 模拟环境已关闭",
-    "closeSimEnvFailed": "关闭模拟环境失败，尝试强制停止...",
-    "simForceStopSuccess": "✓ 模拟已强制停止",
-    "forceStopFailed": "强制停止失败: {error}",
-    "stoppingSimProcess": "正在停止模拟进程...",
-    "simStopped": "✓ 模拟已停止",
-    "stopSimFailed": "停止模拟失败: {error}",
-    "checkStatusFailed": "检查模拟状态失败: {error}",
-    "enterStep4": "进入 Step 4: 报告生成",
     "loadingSimData": "加载模拟数据: {id}",
     "timeConfig": "时间配置: 每轮 {minutes} 分钟",
     "timeConfigFetchFailed": "获取时间配置失败，使用默认值: {minutes}分钟/轮",
@@ -502,12 +492,6 @@
     "enterStep3": "进入 Step 3: 开始模拟",
     "customRoundsConfig": "自定义模拟轮数: {rounds} 轮",
     "useAutoRounds": "使用自动配置的模拟轮数",
-    "detectedSimEnvRunning": "检测到模拟环境正在运行，正在关闭...",
-    "closeSimEnvFailedWithError": "关闭模拟环境失败: {error}",
-    "closeSimEnvException": "关闭模拟环境异常: {error}",
-    "detectedSimRunning": "检测到模拟状态为运行中，正在停止...",
-    "forceStopSimFailed": "强制停止模拟失败: {error}",
-    "forceStopSimException": "强制停止模拟异常: {error}",
     "simViewInit": "SimulationView 初始化",
     "errorMissingSimId": "错误：缺少 simulationId",
     "simInstanceCreated": "模拟实例已创建: {id}",

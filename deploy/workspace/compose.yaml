@@ -4,6 +4,8 @@ services:
       context: ../..
       dockerfile: deploy/workspace/Dockerfile
     restart: unless-stopped
+    # 停止时给引擎和推演进程留出收尾保存的时间
+    stop_grace_period: 3m
     environment:
       MIROFISH_PUBLIC_HOSTS: ${MF_HOST:?set MF_HOST}
       MF_PRICES: ${MF_PRICES:-}

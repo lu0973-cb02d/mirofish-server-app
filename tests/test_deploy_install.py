@@ -45,7 +45,7 @@ FAKES = {
                'mkdir -p "$ROOT/etc/nginx/sites-enabled"; touch "$ROOT/etc/nginx/sites-enabled/default"; }',
     "systemctl": '[ "$1" != is-active ] || [ -f "$FAKE/active" ]',
     "curl": '[ "$(cat "$ROOT/opt/mirofish/app/VERSION" 2>/dev/null)" != bad ]',
-    "uv": '[ "$1" != sync ] || mkdir -p .venv/bin',
+    "uv": '[ "$1" != sync ] || { mkdir -p .venv/bin && cp "$FAKE/python.stub" .venv/bin/python; }',
     "node": "echo v22.0.0",
     "npm": '[ ! -f "$FAKE/npm_fail" ] || exit 1\n'
            '[ "$1" != run ] || { mkdir -p dist && echo built > dist/index.html; }',
@@ -73,6 +73,9 @@ class Server:
             target = self.fake / "nginx.stub" if name == "nginx" else self.bin / name
             target.write_text(script, encoding="utf-8")
             target.chmod(0o755)
+        python = self.fake / "python.stub"
+        python.write_text('#!/bin/sh\n[ ! -f "$FAKE/engine_fail" ] || { echo ImportError >&2; exit 1; }\n', encoding="utf-8")
+        python.chmod(0o755)
         cert = self.root / "etc/letsencrypt/live" / DOMAIN
         cert.mkdir(parents=True)
         (cert / "fullchain.pem").write_text("x")
@@ -262,6 +265,39 @@ def test_running_task_blocks_noninteractive_update(server):
     forced = server.install("v2", "--force")
     assert forced.returncode == 0, forced.stderr
     assert server.read("opt/mirofish/app/VERSION") == "v2"
+
+
+def test_an_engine_that_cannot_load_never_replaces_the_running_one(server):
+    installed(server)
+    (server.fake / "engine_fail").touch()
+    server.forget_calls()
+
+    result = server.install("v2")
+    assert result.returncode != 0
+    assert "ImportError" in result.stderr and "现有服务没有改动" in result.stderr
+    assert server.read("opt/mirofish/app/VERSION") == "v1"
+    assert not any(c.startswith("systemctl") and "is-active" not in c for c in server.calls())
+
+
+def test_open_interviews_are_mentioned_but_do_not_block(server):
+    installed(server)
+    server.start_task()
+    folder = server.path("var/lib/mirofish/data/backend/uploads/simulations/sim_1")
+    (folder / "run_state.json").write_text(json.dumps({"runner_status": "completed", "process_pid": os.getpid()}))
+    assert "采访" not in server.install("v2").stderr
+    (folder / "env_status.json").write_text(json.dumps({"status": "alive"}))
+
+    result = server.install("v3")
+    assert result.returncode == 0 and result.stderr.count("有 1 场推演现在还能采访角色") == 1
+
+
+def test_a_graphics_card_is_mentioned_unless_a_build_was_chosen(server):
+    card = server.bin / "nvidia-smi"
+    card.write_text("#!/bin/sh\nexit 0\n")
+    card.chmod(0o755)
+    server.preinstall_nginx()
+    assert "检测到 NVIDIA 显卡" in server.install("v1").stderr
+    assert "检测到 NVIDIA 显卡" not in server.install("v2", MIROFISH_TORCH_INDEX="none").stderr
 
 
 def test_pending_task_counts_only_while_service_runs(server):

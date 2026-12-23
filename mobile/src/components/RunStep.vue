@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { alerts, get, post, watchProject } from '../api.js'
 import { toast, confirmSheet, tick } from '../ui.js'
 import { copyText } from '../share.js'
-import { PLATFORM_NAME, PLATFORM_OPTIONS, platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, canRerun, startBody, startConfirm } from '../run.js'
+import { PLATFORM_NAME, PLATFORM_OPTIONS, platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, canRerun, lastSettings, startBody, startConfirm } from '../run.js'
 
 const props = defineProps({ pid: String, sid: String, run: Object, state: String, ready: Boolean, total: Number, newServer: Boolean, open: Boolean })
 const emit = defineEmits(['started', 'changed'])
@@ -25,6 +25,15 @@ const panel = computed(() => (props.state === 'wait' && props.ready) || (ended.v
 const notices = computed(() => noticeLines(props.run?.notice))
 watch(() => props.total, v => { rounds.value = v || 0 })
 watch(() => props.state, v => { if (v === 'run') rerun.value = false })
+
+function openRerun() {
+  const last = lastSettings(props.run, props.total)
+  platform.value = last.platform
+  rounds.value = last.rounds
+  maxRequests.value = last.maxRequests
+  autoReport.value = last.autoReport
+  rerun.value = true
+}
 
 // 估算拿不到就不显示，不拦着开跑
 let estKey = '', estValue = '', timer
@@ -108,7 +117,7 @@ async function copyDetail() {
       <button class="btn sm ghost" :disabled="busy === 'graph'" @click.stop="retryGraph">补写</button>
     </template>
     <button v-if="state === 'done' && open" class="btn sm ghost" @click.stop="router.push(`/p/${pid}/feed/${sid}`)">回看动态</button>
-    <button v-if="ready && !rerun && canRerun(state, newServer)" class="btn sm ghost" @click.stop="rerun = true">重新推演</button>
+    <button v-if="ready && !rerun && canRerun(state, newServer)" class="btn sm ghost" @click.stop="openRerun">重新推演</button>
   </template>
 
   <div v-if="panel" class="panel" @click.stop>

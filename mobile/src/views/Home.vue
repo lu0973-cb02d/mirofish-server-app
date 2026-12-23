@@ -66,8 +66,9 @@ async function remove(p) {
     : '服务端版本较旧：只删项目和图谱，推演记录和报告会留在服务器上。删掉后不能恢复。'
   if (!(await confirmSheet({ title: `删除「${p.name || '未命名推演'}」？`, body, ok: '删除', danger: true }))) return
   try {
-    await del(`/api/graph/project/${p.project_id}`, { timeout: 180000 })
+    const result = await del(`/api/graph/project/${p.project_id}`, { timeout: 180000 })
     removeCache('detail:' + p.project_id); menu.value = ''; toast('已删除'); tick(); load()
+    if (result?.warning) await confirmSheet({ title: '项目已删除', body: result.warning, ok: '知道了', cancel: '' })
   } catch (e) { toast(e.message, 'bad') }
 }
 

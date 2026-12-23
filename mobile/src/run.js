@@ -12,6 +12,14 @@ export const platformsOf = run => PLATFORM_NAME[run?.platform] ? [run.platform] 
 // 旧服务端重跑会删记录，跑完的那次还会一直挂着旧报告、没法重写，所以只让失败的重来
 export const canRerun = (state, newServer) => state === 'fail' || (state === 'done' && newServer)
 
+// 重新推演先按上一次的设置填好；旧服务端缺的字段用默认值
+export const lastSettings = (run, total) => ({
+  platform: PLATFORM_NAME[run?.platform] ? run.platform : 'parallel',
+  rounds: Math.min(run?.total_rounds || total || 0, total || 0),
+  maxRequests: run?.max_requests ? String(run.max_requests) : '',
+  autoReport: run?.auto_report !== false
+})
+
 export const noticeLines = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean)
 
 export function endSuffix(run) {

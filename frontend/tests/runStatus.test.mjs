@@ -67,14 +67,16 @@ test('start request carries the settings and force only when asked', () => {
     { simulation_id: 'sim_1', platform: 'twitter', enable_graph_memory_update: true, auto_report: true, max_rounds: 8, max_requests: 90, force: true })
 })
 
-test('rerun keeps the last platform and rounds', () => {
-  const last = { platform: 'reddit', total_rounds: 24 }
-  assert.deepEqual(rerunSettings(readRunSettings({}), last),
-    { platform: 'reddit', maxRounds: 24, maxRequests: null, autoReport: true })
+test('rerun keeps the settings of the last run', () => {
+  const last = { platform: 'reddit', total_rounds: 24, max_requests: 300, auto_report: false }
+  const again = rerunSettings(readRunSettings({}), last)
+  assert.deepEqual(again, { platform: 'reddit', maxRounds: 24, maxRequests: 300, autoReport: false })
+  assert.deepEqual(rerunSettings(readRunSettings({}), {}),
+    { platform: 'parallel', maxRounds: null, maxRequests: null, autoReport: true })
   // A choice carried over from step two wins, including "all rounds".
   assert.equal(rerunSettings(readRunSettings({ platform: 'parallel' }), last).maxRounds, null)
-  const text = rerunConfirmText({ platform: 'reddit', maxRounds: 24 }, t)
-  for (const part of ['存档', '不会删除', '过期', '费用', '不用重做', '只跑社区论坛', '24 轮']) assert.ok(text.includes(part), part)
+  const text = rerunConfirmText(again, t)
+  for (const part of ['存档', '不会删除', '过期', '费用', '不用重做', '只跑社区论坛', '24 轮', '300 次']) assert.ok(text.includes(part), part)
 })
 
 test('run status texts exist in both languages', () => {
