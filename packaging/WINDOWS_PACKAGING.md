@@ -29,7 +29,7 @@ npm run desktop:build
 
 完成依赖安装和前端构建后，也可用 `npm run desktop:build:control` 或 `npm run desktop:build:full` 单独构建一版。只准备全量运行环境时使用 `npm run desktop:stage:full`。
 
-正式入口是 `desktop/main.cjs`、`desktop/preload.cjs`、`desktop/electron-builder.*.json` 和 `scripts/stage-full-runtime.py`。`scripts/build-windows.ps1`、旧 YAML 配置及 `packaging/electron` 为迁移参考，不参与当前构建。
+正式入口是 `desktop/main.cjs`、`desktop/preload.cjs`、`desktop/electron-builder.*.json` 和 `scripts/stage-full-runtime.py`。早期的两套桌面壳和打包脚本在 `legacy/`，不参与构建。
 
 ## 测试与发布
 

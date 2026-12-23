@@ -62,5 +62,4 @@ GitHub Actions 会签出指定发布标签的源码，执行测试、扫描、�
 启动的 MiroFish 进程。
 
 `main.cjs`、`preload.cjs` 与 `electron-builder.*.json` 是本目录的正式构建
-入口。早期 `main.js`、YAML 配置、`scripts/build-windows.ps1` 和
-`packaging/electron` 仍保留作迁移参考，不参与当前两版安装包构建。
+入口。早期的两套桌面壳和打包脚本在 `legacy/`，不参与构建。
