@@ -185,8 +185,11 @@ class Page:
     def run(self, function: str, *args):
         return self.js(f"({function})({', '.join(json.dumps(a) for a in args)})")
 
+    def shows(self, text: str) -> bool:
+        return self.run("t => document.body.innerText.includes(t)", text)
+
     def says(self, text: str, seconds: float = 30) -> None:
-        until(f"页面出现“{text}”", lambda: self.run("t => document.body.innerText.includes(t)", text), seconds)
+        until(f"页面出现“{text}”", lambda: self.shows(text), seconds)
 
     def tap(self, selector: str, text: str = "", seconds: float = 30) -> None:
         """用手指点：先滚到中间，等它停下来，并确认没有被别的东西挡住。"""
@@ -410,7 +413,8 @@ def main(name: str) -> None:
         found = notices()
         return {f"{name} 报告写好了", f"{OTHER} 环境已准备好，等你开跑"} <= set(found) and found
     told.shown = False
-    print(f"{time.monotonic() - begin:.0f} 秒后收到：{until('两个项目的通知', told, 480)}")
+    found = until("两个项目的通知", told, 480)
+    print(f"{time.monotonic() - begin:.0f} 秒后收到：{'；'.join(filter(None, found))}")
 
     step("点通知打开对应的项目")
     shell("cmd statusbar expand-notifications")
@@ -446,8 +450,7 @@ def main(name: str) -> None:
     press("save", "保存")
     page.says("已保存")
     saved = until("保存的文件", lambda: shell("cat /sdcard/Download/*.md"))
-    page.tap("button", "复制")
-    page.says("已复制")
+    insist("已复制", lambda: page.tap("button", "复制"), lambda: page.shows("已复制"))
 
     step("对话：键盘弹出时输入框还看得见")
     shell("settings put secure show_ime_with_hard_keyboard 1")
