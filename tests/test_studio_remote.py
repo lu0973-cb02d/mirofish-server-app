@@ -56,6 +56,17 @@ def test_login_then_access_and_logout(remote):
     assert req(remote, "/studio-api/config", headers=auth).status_code == 401
 
 
+def test_logging_out_while_the_file_cannot_be_read_keeps_the_password(remote, monkeypatch):
+    def refused(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    session = login(remote).get_json()["data"]["session"]
+    with monkeypatch.context() as patch:
+        patch.setattr(type(remote.root), "read_text", refused)
+        remote.app.config["STUDIO_REMOTE_AUTH"].logout("Bearer " + session)
+    assert login(remote).status_code == 200
+
+
 def test_token_stored_only_as_hash(remote):
     session = login(remote).get_json()["data"]["session"]
     text = (remote.root / "studio_data/remote_auth.json").read_text(encoding="utf-8")

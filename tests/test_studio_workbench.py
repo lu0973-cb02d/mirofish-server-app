@@ -252,6 +252,17 @@ def test_records_carry_run_diagnostics(workbench):
     assert found == {"s1": ("boom", "partial", "reddit"), "s2": (None, None, None)}
 
 
+def test_records_say_when_a_finished_simulation_is_prepared_again(workbench):
+    write_json(workbench.root, "backend/uploads/projects/p1/project.json", {"project_id": "p1"})
+    state = {"simulation_id": "s1", "project_id": "p1", "status": "preparing"}
+    write_json(workbench.root, "backend/uploads/simulations/s1/state.json", state)
+    write_json(workbench.root, "backend/uploads/simulations/s1/run_state.json", {"runner_status": "completed"})
+    project = server.record_inventory(workbench.root)["projects"][0]
+    assert (project["simulation_status"], project["simulation_run_status"]) == ("preparing", "completed")
+    write_json(workbench.root, "backend/uploads/simulations/s1/state.json", {**state, "status": "ready"})
+    assert server.record_inventory(workbench.root)["projects"][0]["simulation_status"] == "completed"
+
+
 def archives(workbench, *names):
     folder = workbench.root / "record_backups"
     folder.mkdir(exist_ok=True)

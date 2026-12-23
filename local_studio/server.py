@@ -53,10 +53,14 @@ def needs_synced_config(method, path):
 
 
 def read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
+    for wait in (0.05, 0.1, 0.2, 0):
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        except PermissionError:  # Windows, for the instant in which the engine replaces the file
+            time.sleep(wait if os.name == "nt" else 0)
+        except (OSError, ValueError):
+            break
+    return {}
 
 
 def _latest(reports):
@@ -83,8 +87,12 @@ def record_inventory(root):
         data = read_json(path)
         run = read_json(path.parent / "run_state.json")
         if data:
+            # Being prepared again counts for more than how the last run went.
+            status = data.get("status")
+            if status != "preparing":
+                status = run.get("runner_status", status)
             simulations.append({"simulation_id": data.get("simulation_id", path.parent.name),
-                "project_id": data.get("project_id"), "status": run.get("runner_status", data.get("status")),
+                "project_id": data.get("project_id"), "status": status,
                 "run_status": run.get("runner_status"),
                 "created_at": data.get("created_at"), "current_round": run.get("current_round", 0),
                 "total_rounds": run.get("total_rounds", 0), "completed_at": run.get("completed_at"),
