@@ -101,7 +101,9 @@ def silence_oasis(directory: str) -> None:
     for name in ("social.agent", "social.twitter", "social.rec", "oasis.env", "table"):
         logger = logging.getLogger(name)
         logger.setLevel(logging.CRITICAL)
-        logger.handlers.clear()
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
         logger.propagate = False
     shutil.rmtree(os.path.join(directory, "log"), ignore_errors=True)
 
@@ -121,6 +123,9 @@ async def main(args: argparse.Namespace) -> None:
     from platform_run import PlatformRun  # loads OASIS and torch, which takes a while
 
     silence_oasis(directory)
+    await asyncio.sleep(0)  # a stop signal that came in meanwhile is only noticed now
+    if stop.is_set():
+        return
     budget = CallBudget(args.max_calls)
     runs = {name: PlatformRun(name, config, directory, journal=journals[name], stop=stop, budget=budget,
                               max_rounds=args.max_rounds) for name in names}

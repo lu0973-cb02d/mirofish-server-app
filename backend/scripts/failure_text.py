@@ -36,10 +36,17 @@ UNKNOWN = Failure("unknown", "推演进程意外退出。")
 _BY_STATUS = {401: AUTH, 402: QUOTA, 403: AUTH, 404: MODEL, 408: TIMEOUT, 429: BUSY}
 
 _NO_MONEY = re.compile(
-    r"insufficient[_ ](?:quota|balance|funds)|exceeded your current quota|payment required|\bbilling\b|arrears"
-    r"|余额|欠费|额度(?:不足|用完|耗尽|已用)", re.I)
+    r"insufficient[_ ](?:quota|balance|funds|credits)|balance is (?:insufficient|too low)|payment required"
+    r"|exceeded[_ ](?:your )?current[_ ](?:token )?quota|plan and billing|billing[_ ](?:hard[_ ]limit|not[_ ]active)"
+    r"|arrear|overdue|good standing|free ?tier.{0,40}(?:exhausted|only)|余额|欠费|额度(?:不足|用完|耗尽|已用)", re.I)
 
-_FILTER = re.compile(r"data_inspection|content[_ ](?:filter|policy)|content exists risk|sensitive|内容安全|敏感", re.I)
+# Limits per minute that borrow those words: OpenAI adds a link to its billing page, Gemini and Alibaba Cloud
+# call it "exceeded your current quota".
+_PER_MINUTE = re.compile(
+    r"rate[_ -]?limit|per[_ -]?min|\b[RT]PM\b|token-limit|(?:try again|retry) (?:in|after)|RESOURCE_EXHAUSTED", re.I)
+
+_FILTER = re.compile(
+    r"data_inspection|content[_ ](?:filter|policy)|content exists risk|(?<!case.)sensitive|内容安全|敏感", re.I)
 
 # First match wins, so the specific causes come before the generic ones.
 _BY_TEXT = (
@@ -85,7 +92,8 @@ def classify(error: object) -> Failure:
         match = re.search(r"(?:Error code|HTTP|status(?: code)?)[: ]+([45]\d\d)\b", text, re.I)
         status = int(match.group(1)) if match else None
     # Providers disagree on the status for an empty account: 402, 403 and 429 are all in use.
-    if status in (400, 402, 403, 429) and _NO_MONEY.search(text):
+    if status in (400, 402, 403, 429) and _NO_MONEY.search(text) and not (
+            status == 429 and _PER_MINUTE.search(text)):
         return QUOTA
     if status in (400, 403) and _FILTER.search(text):
         return FILTERED
@@ -102,7 +110,10 @@ def classify(error: object) -> Failure:
 def explain(error: object) -> str:
     """One sentence for the user about a failed step. Without a known cause it is the error's own text."""
     failure = classify(error)
-    return str(error) if failure.kind in ("unknown", "rejected") else failure.summary
+    if failure.kind not in ("unknown", "rejected"):
+        return failure.summary
+    text = str(error).strip()[:300] or type(error).__name__
+    return f"模型服务拒绝了请求：{text}" if failure.kind == "rejected" else text
 
 
 def _last_exception(log_tail: str) -> str:
@@ -116,10 +127,10 @@ def _last_exception(log_tail: str) -> str:
 
 def explain_exit(exit_code: Optional[int], log_tail: str) -> Failure:
     """Why the simulation process died, from its exit code and the end of its log."""
+    # SIGKILL is what the kernel's out-of-memory killer sends. Errors in the log are older than that.
+    if exit_code in (-9, 137):
+        return MEMORY
     failure = classify(_last_exception(log_tail))
     if failure.kind != "unknown":
         return failure
-    # SIGKILL without a word in the log is what the kernel's out-of-memory killer leaves behind.
-    if exit_code in (-9, 137):
-        return MEMORY
     return Failure("unknown", f"推演进程意外退出（退出码 {exit_code}）。可以重新推演；反复出现时请查看详情。")

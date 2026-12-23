@@ -83,7 +83,7 @@ class ModelCalls:
             await self._sleep(delay * random.uniform(1, 2))
         self.failures += 1
         self._streak += 1
-        if failure.retryable and self.answered == answered_before:
+        if failure.retryable and failure.kind != "timeout" and self.answered == answered_before:
             self._given_up = True
         self.last_failure, self.last_detail = failure, str(result)[:2000]
         return result

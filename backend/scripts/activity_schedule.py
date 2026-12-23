@@ -15,8 +15,13 @@ from typing import Any, Dict, List, Optional, Tuple
 DEFAULT_START_HOUR = 8
 
 
+def _given(settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Without the fields a model has filled with null."""
+    return {key: value for key, value in (settings or {}).items() if value is not None}
+
+
 def _time_config(config: Dict[str, Any]) -> Dict[str, Any]:
-    return config.get("time_config") or {}
+    return _given(config.get("time_config"))
 
 
 def minutes_per_round(config: Dict[str, Any]) -> int:
@@ -52,7 +57,7 @@ def _awake_agents(config: Dict[str, Any], hour: int) -> List[Tuple[int, float]]:
     """(agent id, activity level) of everyone whose schedule covers this hour."""
     default_hours = range(8, 23)
     return [(agent.get("agent_id", 0), agent.get("activity_level", 0.5))
-            for agent in config.get("agent_configs") or []
+            for agent in map(_given, config.get("agent_configs") or [])
             if hour in agent.get("active_hours", default_hours)]
 
 

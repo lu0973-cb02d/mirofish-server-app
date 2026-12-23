@@ -13,7 +13,7 @@ import traceback
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import oasis
 from camel.models import ModelFactory
@@ -27,7 +27,9 @@ from transformers import AutoModel, AutoTokenizer
 import recsys_model
 from action_logger import PlatformActionLogger
 from activity_schedule import clock, minutes_per_round, pick_active_agents, total_rounds
+from briefing import brief
 from failure_text import Failure, classify
+from interviews import until_stopped
 from llm_route import route_base_url, switch_model_route
 from model_calls import CallBudget, ModelCalls
 from trace_reader import read_new_actions
@@ -89,19 +91,6 @@ def load_ranking() -> bool:
     return True
 
 
-async def _until_stopped(work: Awaitable[Any], stop: asyncio.Event) -> bool:
-    """Wait for ``work``, or drop it as soon as the user stops the run. False when dropped."""
-    task, stopped = asyncio.ensure_future(work), asyncio.ensure_future(stop.wait())
-    await asyncio.wait({task, stopped}, return_when=asyncio.FIRST_COMPLETED)
-    stopped.cancel()
-    if task.done():
-        task.result()
-        return True
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    return False
-
-
 class PlatformRun:
     def __init__(self, name: str, config: Dict[str, Any], directory: str, *, journal: PlatformActionLogger,
                  stop: asyncio.Event, budget: CallBudget, max_rounds: Optional[int] = None):
@@ -154,6 +143,7 @@ class PlatformRun:
         self.model = create_model(self.config, spec.second_account)
         graph = await spec.load_agents(profile_path=os.path.join(self.directory, spec.profiles), model=self.model,
                                        available_actions=list(spec.actions))
+        self._brief_agents(graph)
         self._names = {agent_id: getattr(agent, "name", None) or f"Agent_{agent_id}"
                        for agent_id, agent in graph.get_agents()}
         # The names from the material read better than the account names OASIS uses.
@@ -172,6 +162,14 @@ class PlatformRun:
         await self.env.reset()
         self._watch_model_calls()
         self.say(f"环境已启动：{len(self._names)} 个角色，{self.rounds} 轮")
+
+    def _brief_agents(self, graph) -> None:
+        topics = (self.config.get("event_config") or {}).get("hot_topics") or []
+        configs = {agent.get("agent_id"): agent for agent in self.config.get("agent_configs") or []}
+        for agent_id, agent in graph.get_agents():
+            message = agent.system_message
+            message.content = brief(message.content, configs.get(agent_id) or {}, topics)
+            agent.init_messages()  # puts the changed instructions into the memory
 
     def _watch_model_calls(self) -> None:
         """OASIS drops the outcome of every model call; route them through ``ModelCalls`` instead."""
@@ -222,12 +220,12 @@ class PlatformRun:
                                                  f" {self._budget.limit} 次模型调用上限。")
                 return None
             self.journal.log_round_start(number, hour)
-            finished = not agents or await _until_stopped(
+            finished = not agents or await until_stopped(
                 self.env.step({agent: LLMAction() for agent in agents}), self._stop)
             if index == 0 and agents and opening_posts:
                 self._check_feed()
             count = self._record(number)
-            failure = self._calls.verdict()
+            failure = self._calls.verdict() if finished else None  # else the user ended it
             if finished and not failure:
                 self._done = number
             self.journal.log_round_end(

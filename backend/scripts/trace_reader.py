@@ -57,14 +57,12 @@ def _quote(database, args: Dict[str, Any], prefix: str, table: str, key, names: 
 def _add_context(database, action: str, args: Dict[str, Any], names: Dict[int, str]) -> None:
     if action in ("like_post", "dislike_post"):
         _quote(database, args, "post", "post", args.get("post_id"), names)
-    elif action == "repost":
-        row = _one(database, "SELECT original_post_id FROM post WHERE post_id = ?", args.get("new_post_id"))
-        _quote(database, args, "original", "post", row and row[0], names)
-    elif action == "quote_post":
-        _quote(database, args, "original", "post", args.get("quoted_id"), names)
-        row = _one(database, "SELECT quote_content FROM post WHERE post_id = ?", args.get("new_post_id"))
-        if row and row[0]:
-            args["quote_content"] = row[0]
+    elif action in ("repost", "quote_post"):
+        # The new row names the original, also when the agent shared somebody else's repost of it.
+        row = _one(database, "SELECT original_post_id, quote_content FROM post WHERE post_id = ?", args.get("new_post_id"))
+        _quote(database, args, "original", "post", row[0] if row else args.get("quoted_id"), names)
+        if row and row[1]:
+            args["quote_content"] = row[1]
     elif action == "create_comment":
         row = _one(database, "SELECT post_id FROM comment WHERE comment_id = ?", args.get("comment_id"))
         _quote(database, args, "post", "post", row and row[0], names)

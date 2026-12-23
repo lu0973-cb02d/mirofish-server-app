@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Optional
@@ -21,7 +22,25 @@ def _write_json(path: Path, data: Dict[str, Any]) -> None:
     """The engine polls these files, so it must never see half of one."""
     partial = path.with_suffix(".tmp")
     partial.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    for _ in range(20):
+        try:
+            return os.replace(partial, path)
+        except PermissionError:  # Windows, while the engine has the old file open
+            time.sleep(0.05)
     os.replace(partial, path)
+
+
+async def until_stopped(work: Awaitable[Any], stop: asyncio.Event) -> bool:
+    """Wait for ``work``, or drop it as soon as the user stops the run. False when dropped."""
+    task, stopped = asyncio.ensure_future(work), asyncio.ensure_future(stop.wait())
+    await asyncio.wait({task, stopped}, return_when=asyncio.FIRST_COMPLETED)
+    stopped.cancel()
+    if task.done():
+        task.result()
+        return True
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    return False
 
 
 class InterviewServer:
@@ -46,8 +65,10 @@ class InterviewServer:
             while not stop.is_set():
                 command = self._next_command()
                 if command is not None:
-                    if not await self._handle(command):
+                    if command.get("command_type") == "close_env":
+                        self._respond(command.get("command_id"), {"message": "环境即将关闭"})
                         return
+                    await until_stopped(self._handle(command), stop)
                     last_used = clock()
                 elif self.idle_minutes and clock() - last_used > self.idle_minutes * 60:
                     print(f"已有 {self.idle_minutes:g} 分钟没有采访，自动结束并释放内存。", flush=True)
@@ -90,12 +111,8 @@ class InterviewServer:
         })
         (self._commands / f"{command_id}.json").unlink(missing_ok=True)
 
-    async def _handle(self, command: Dict[str, Any]) -> bool:
-        """Answer one command. False when it asked to close."""
-        command_id, kind, args = command.get("command_id"), command.get("command_type"), command.get("args") or {}
-        if kind == "close_env":
-            self._respond(command_id, {"message": "环境即将关闭"})
-            return False
+    async def _handle(self, command: Dict[str, Any]) -> None:
+        kind, args = command.get("command_type"), command.get("args") or {}
         try:
             if kind == "interview":
                 result, error = await self._interview(args)
@@ -105,8 +122,7 @@ class InterviewServer:
                 result, error = None, f"未知命令类型: {kind}"
         except Exception as failure:  # one bad command must not end the session for everyone
             result, error = None, str(failure) or type(failure).__name__
-        self._respond(command_id, result, error)
-        return True
+        self._respond(command.get("command_id"), result, error)
 
     async def _interview(self, args: Dict[str, Any]):
         agent_id, prompt, wanted = args.get("agent_id", 0), args.get("prompt", ""), args.get("platform")
