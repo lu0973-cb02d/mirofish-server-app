@@ -8,14 +8,25 @@ import { readCache, writeCache, removeCache } from '../cache.js'
 import { toast, tick } from '../ui.js'
 
 const router = useRouter()
-// 去别的 App 抄材料时，系统可能把这个 App 结束掉。写了一半的先存在手机上，选好的文件存不了
+// 去别的 App 抄材料时，系统可能把这个 App 结束掉。写了一半的先存在手机上；选好的文件存不了，太长的材料也不存
 const draft = readCache('draft')
 const name = ref(draft?.name || '')
 const question = ref(draft?.question || '')
 const files = ref([])
 const pasting = ref(false)
 const pasted = ref(draft?.pasted || '')
-watch([name, question, pasted], () => writeCache('draft', { name: name.value, question: question.value, pasted: pasted.value }))
+const restored = ref(!draft ? '' : draft.sent ? '这是上次提交的内容，当时没等到服务器回应。先到首页看看有没有新项目，有就不用再提交了。'
+  : '接着上次没写完的内容。' + (draft.files ? `当时选好的 ${draft.files} 个文件要重新选。` : ''))
+function keep(sent) {
+  const empty = !name.value && !question.value && !pasted.value && !files.value.length
+  if (empty || pasted.value.length > 1e6) removeCache('draft')
+  else writeCache('draft', { name: name.value, question: question.value, pasted: pasted.value, files: files.value.length, sent })
+}
+watch([name, question, pasted, () => files.value.length], () => keep(false))
+function clear() {
+  name.value = question.value = pasted.value = restored.value = ''
+  files.value = []
+}
 const phase = ref('')          // '' | analyzing | building
 const error = ref('')
 const model = ref('')
@@ -58,6 +69,7 @@ const ready = computed(() => question.value.trim() && (files.value.length || pas
 async function submit() {
   error.value = ''
   phase.value = 'analyzing'
+  keep(true)
   try {
     const form = new FormData()
     for (const f of files.value) form.append('files', f, f.name)
@@ -72,6 +84,7 @@ async function submit() {
       if (e.code === 'network' || e.code === 'aborted' || e.status === 502 || e.status === 504) {
         throw new Error('连接中断了，服务器可能还在分析材料。请过一两分钟回首页查看：出现新项目就点进去继续，不用重新上传。')
       }
+      keep(false)
       throw e
     }
     removeCache('draft')
@@ -92,6 +105,7 @@ async function submit() {
   <main class="page">
     <div class="h"><h1>新建推演</h1></div>
     <form class="stack" @submit.prevent="submit">
+      <transition name="grow"><div v-if="restored" class="card hint kept"><span>{{ restored }}</span><button type="button" class="btn ghost sm" @click="clear">清空</button></div></transition>
       <div class="field rise"><label class="lbl" for="nn">项目名称（可不填）</label><input id="nn" v-model="name" class="input" maxlength="60" placeholder="例如：校园食堂调价舆论走向"></div>
       <div class="field rise" style="--i:1"><label class="lbl" for="nq">想研究的问题</label>
         <textarea id="nq" v-model="question" class="input" rows="4" placeholder="例如：如果食堂平均涨价 12%，两周内学生的讨论会怎样发展？"></textarea></div>
@@ -125,4 +139,6 @@ async function submit() {
 .mat span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .x{border:0;background:var(--sunk);border-radius:50%;width:24px;height:24px;color:var(--mute);cursor:pointer}
 .hint{background:var(--accent-soft);border-color:transparent;font-size:13px}
+.kept{display:flex;align-items:center;gap:10px}
+.kept span{flex:1}
 </style>
