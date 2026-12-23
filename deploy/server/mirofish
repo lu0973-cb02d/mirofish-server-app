@@ -29,16 +29,31 @@ backup() {
     --warning=no-file-changed -C "$ROOT/" var/lib/mirofish etc/mirofish) || code=$?
   # 1 表示有文件在打包时变了，备份仍然可用
   [ "$code" -le 1 ] || { rm -f -- "$out"; echo "错误：备份没有做完。" >&2; exit 1; }
+  # 用 sudo 做的备份，要让原来的用户拷得走
+  [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$out"
   echo "备份好了：$out"
   echo "里面有解开 API 密钥用的钥匙文件，请存到别的机器上，不要公开。"
   echo "在新服务器上放回：安装命令后面加 --restore <备份文件>"
 }
 
 main() {
-  local command="${1:-help}"
+  local command="${1:-help}" keep=()
   [ "$#" = 0 ] || shift
-  case "$command" in help|-h|--help) usage; return ;; esac
-  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || exec sudo "$0" "$command" "$@"
+  case "$command" in
+    help|-h|--help) usage; return ;;
+    update|password|backup|status|logs|restart) ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  [ -z "${MIROFISH_TORCH_INDEX+x}" ] || keep=("MIROFISH_TORCH_INDEX=$MIROFISH_TORCH_INDEX")   # sudo 不传环境变量
+  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || exec sudo "${keep[@]}" "$0" "$command" "$@"
+  case "$command" in
+    status) systemctl status mirofish-studio --no-pager; return ;;
+    logs) journalctl -u mirofish-studio -n 200 --no-pager; return ;;
+    restart) systemctl restart mirofish-studio; return ;;
+  esac
+  # 换回 2.0 以后，那里的 install.sh 不能当函数读，一读就会开始安装
+  [ -f "$APP/deploy/server/get.sh" ] || {
+    echo "错误：现在用的是 2.0 或更早的版本，还没有这个命令。请先用安装命令更新，写法见 README 的「更新」。" >&2; exit 1; }
   # shellcheck source=install.sh
   source "$APP/deploy/server/install.sh"
   case "$command" in
@@ -46,10 +61,6 @@ main() {
     update) exec bash "$APP/deploy/server/get.sh" "$@" ;;
     password) set_password ;;
     backup) backup "$@" ;;
-    status) systemctl status mirofish-studio --no-pager ;;
-    logs) journalctl -u mirofish-studio -n 200 --no-pager ;;
-    restart) systemctl restart mirofish-studio ;;
-    *) usage >&2; exit 2 ;;
   esac
 }
 

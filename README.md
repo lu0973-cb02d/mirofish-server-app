@@ -34,7 +34,7 @@
 - 图谱建好后自动准备推演环境，跑完后自动写报告。中间只停一次，等你确认开跑。
 - 开跑前显示大约要调用多少次模型。可以只跑一个平台、少跑几轮，或限制最多调用次数。
 - 跑完可以换设置重新推演。上一次的记录会存档，旧报告会标为过期，角色人设不用重做。
-- 可以先在手机上用 [MiroFish Pocket](https://github.com/lu0973-cb02d/mirofish-pocket) 小规模试，再导出设定，在新建页选中那个文件，用同一份设定跑完整版。
+- 可以先在手机上用 [MiroFish Pocket](https://github.com/lu0973-cb02d/mirofish-pocket) 小规模试，再导出设定，在新建页选中那个文件，名称、资料和问题会自动填好。Pocket 里的角色和事件写在资料后面，供完整版重新整理角色时参考；轮数和平台要重新选。
 - 建图谱、准备环境和写报告中断后再点重试，会接着用已经做好的部分。推演中途停下不能从那一轮接着跑，已有记录可以直接写报告。
 - 出错时说明原因，例如额度用完、密钥失效、模型服务限流。
 
@@ -110,7 +110,7 @@ mirofish update
 | `MIROFISH_AUTOBACKUP_MAX_MB` | 自动备份最多占多少 MB，至少会留 3 份 | 2048 |
 | `MF_PRICES` | 设置页估算费用用的单价，写法见[独立工作区部署](deploy/workspace/README.md) | 不估算 |
 
-默认安装 CPU 版 torch，占用小，不需要显卡。要用 NVIDIA 显卡，安装时加上 `MIROFISH_TORCH_INDEX`，设一次后会记住，设成 `none` 改回 CPU 版：
+默认安装 CPU 版 torch，占用小，不需要显卡。要用 NVIDIA 显卡，装好后这样换一次，以后更新会记住。设成 `none` 改回 CPU 版：
 
 ```bash
 MIROFISH_TORCH_INDEX=https://download.pytorch.org/whl/cu128 \
@@ -128,6 +128,8 @@ mv /opt/mirofish/app.prev.<时间> /opt/mirofish/app
 cp /opt/mirofish/app/deploy/server/mirofish-studio.service /etc/systemd/system/
 systemctl daemon-reload && systemctl start mirofish-studio
 ```
+
+换回 2.0 或更早的版本后，`mirofish` 命令只有 `status`、`logs` 和 `restart` 能用。要再更新，重新运行一次安装命令。
 
 ### 换域名
 

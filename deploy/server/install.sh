@@ -73,10 +73,11 @@ check_inputs() {
 }
 
 check_restore() {
-  local existing=("$STATE/data"/*) count
+  local count
   [ -f "$RESTORE" ] || die "找不到备份文件 $RESTORE。"
-  [ ! -e "${existing[0]}" ] ||
-    die "这台服务器上已经有数据，不会用备份盖掉它。如果是上一次放回的，去掉 --restore 再运行；想换成备份里的，先把 /var/lib/mirofish/data 移到别处。"
+  # vault 里是解开 API 密钥用的钥匙，必须和数据一起换
+  [ -z "$(find "$STATE/data" "$STATE/vault" -mindepth 1 -print -quit 2>/dev/null)" ] ||
+    die "这台服务器上已经有数据，不会用备份盖掉它。如果是上一次放回的，去掉 --restore 再运行；想换成备份里的，先把 /var/lib/mirofish 里的 data 和 vault 都移到别处。"
   count="$(tar -tzf "$RESTORE" 2>/dev/null | grep -cE '^(\./)?var/lib/mirofish/data/')" || true
   [ "${count:-0}" -gt 0 ] || die "$RESTORE 不是整机备份，里面没有 var/lib/mirofish/data。"
 }
@@ -345,13 +346,18 @@ write_env() {
 }
 
 restore_data() {
-  local from="$STATE/restore.tmp"
+  local from="$STATE/restore.tmp" item
   say "放回备份里的数据"
+  check_restore   # 安装依赖要花很久，期间旧服务可能又写了数据
   rm -rf -- "$from"
   mkdir -p "$from"
   tar -xzf "$RESTORE" -C "$from" --no-same-owner || { rm -rf -- "$from"; die "备份解不开：$RESTORE"; }
-  # 同一块磁盘上用硬链接搬，不占双份空间
-  cp -al "$from/var/lib/mirofish/." "$STATE/"
+  # 在同一块磁盘上整个目录搬过去，不会和原来的混在一起，也不占双份空间
+  rmdir -- "$STATE/data" "$STATE/vault"
+  for item in "$from/var/lib/mirofish"/*; do
+    [ -e "$STATE/${item##*/}" ] || mv -- "$item" "$STATE/"
+  done
+  mkdir -p "$STATE/data" "$STATE/vault"
   if [ -f "$from/etc/mirofish/studio.env" ] && [ ! -f "$ETC/studio.env" ]; then
     cp "$from/etc/mirofish/studio.env" "$ETC/studio.env"
   fi

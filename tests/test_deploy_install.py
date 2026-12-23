@@ -30,7 +30,7 @@ DOMAIN = "mf.example.com"
 
 REAL_TOOLS = (
     "bash sh env mkdir cp mv rm ln cat sed awk grep tar gzip date chmod install "
-    "sha256sum cut tr tail dirname mktemp cmp touch uname python3"
+    "sha256sum cut tr tail dirname mktemp cmp touch uname python3 rmdir find"
 ).split()
 
 # 每个假命令先记一笔，行为由 $FAKE 目录里的开关文件控制
@@ -495,6 +495,14 @@ def test_a_backup_brings_a_new_server_back(server, tmp_path):
     result = fresh.install("v3", "--restore", str(backup))
     assert result.returncode != 0 and "已经有数据" in result.stderr
     assert fresh.read("opt/mirofish/app/VERSION") == "v2"
+    # 只移走数据、留下旧钥匙，备份里的 API 密钥就解不开，所以也不放
+    fresh.path("var/lib/mirofish/data").rename(tmp_path / "移走的数据")
+    result = fresh.install("v3", "--restore", str(backup))
+    assert result.returncode != 0 and "vault 都移到别处" in result.stderr
+    fresh.path("var/lib/mirofish/vault").rename(tmp_path / "移走的钥匙")
+    result = fresh.install("v3", "--restore", str(backup))
+    assert result.returncode == 0 and fresh.read("var/lib/mirofish/vault/vault.key") == "钥匙", result.stderr
+    assert fresh.path("var/lib/mirofish/data/studio_data/remote_auth.json").is_file()
     other = Server(tmp_path / "other")
     result = other.install("v1", "--restore", str(other.bundle("x")))
     assert result.returncode != 0 and "不是整机备份" in result.stderr and not other.path("opt").exists()
@@ -508,3 +516,26 @@ def test_the_management_command_explains_itself(server):
     assert server.run(manage, "nonsense").returncode == 2
     server.run(manage, "password")
     assert any("set-password" in call for call in server.calls())
+
+    # 普通用户运行时改用 sudo，它不传环境变量；备份文件要归还给这个用户
+    (server.bin / "id").write_text("#!/bin/sh\necho 1000\n", encoding="utf-8")
+    (server.bin / "sudo").write_text('#!/bin/sh\necho "sudo $*" >> "$FAKE/calls"\n', encoding="utf-8")
+    (server.bin / "sudo").chmod(0o755)
+    user = server.environment(MIROFISH_TORCH_INDEX="https://torch.example/cu128") | {"ROOT": ""}
+    subprocess.run([str(server.bin / "bash"), str(manage), "update", "--force"], env=user, timeout=30, check=True)
+    assert server.calls()[-1] == f"sudo MIROFISH_TORCH_INDEX=https://torch.example/cu128 {manage} update --force"
+    backup = server.base / "备份.tgz"
+    subprocess.run([str(server.bin / "bash"), str(manage), "backup", str(backup)],
+                   env=server.environment(SUDO_UID="1000", SUDO_GID="1001"), timeout=30, check=True, capture_output=True)
+    assert server.calls()[-1] == f"chown 1000:1001 {backup}"
+
+    # 换回 2.0 以后，那里的安装脚本一读进来就会开始安装
+    old = server.path("opt/mirofish/app/deploy/server")
+    (old / "get.sh").unlink()
+    (old / "install.sh").write_text('touch "$FAKE/started"\n', encoding="utf-8")
+    server.forget_calls()
+    for command in (["update", "--force", "--skip-model"], ["password"], ["backup"]):
+        result = server.run(manage, *command)
+        assert result.returncode == 1 and "2.0 或更早" in result.stderr, result.stderr
+    assert server.run(manage, "status").returncode == 0 and any("status" in call for call in server.calls())
+    assert not (server.fake / "started").exists()
