@@ -93,7 +93,7 @@ def record_inventory(root):
                 status = run.get("runner_status", status)
             simulations.append({"simulation_id": data.get("simulation_id", path.parent.name),
                 "project_id": data.get("project_id"), "status": status,
-                "run_status": run.get("runner_status"),
+                "run_status": run.get("runner_status"), "auto_report": bool(run.get("auto_report")),
                 "created_at": data.get("created_at"), "current_round": run.get("current_round", 0),
                 "total_rounds": run.get("total_rounds", 0), "completed_at": run.get("completed_at"),
                 "error": run.get("error"), "notice": run.get("notice"), "platform": run.get("platform")})
@@ -110,7 +110,8 @@ def record_inventory(root):
             sim = max(matching, key=lambda s: s.get("created_at") or "")
             project["simulation_id"] = sim["simulation_id"]
             project["simulation_status"] = sim["status"]
-            project["simulation_run_status"] = sim.get("run_status")
+            project["simulation_run_status"] = sim["run_status"]
+            project["simulation_auto_report"] = sim["auto_report"]
             matches = [r for r in reports if r["simulation_id"] == sim["simulation_id"]]
             fresh = [r for r in matches if not r["stale"]]
             chosen = _latest([r for r in fresh if r.get("status") == "completed"] or fresh)

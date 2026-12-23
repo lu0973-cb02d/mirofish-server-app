@@ -1,11 +1,21 @@
 <template>
-  <div v-if="isDesktop" class="desktop-titlebar"><img src="/icon.png" alt="" /><span>MiroFish Studio</span><span class="desktop-titlebar-caption">本地推演工作台</span></div>
+  <div v-if="isDesktop" class="desktop-titlebar"><img src="/icon.png" alt="" /><span>MiroFish Studio</span><span class="desktop-titlebar-caption">{{ $t('common.desktopCaption') }}</span></div>
   <router-view />
 </template>
 
 <script setup>
+import { watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
 const isDesktop = Boolean(window.mirofishDesktop)
 document.documentElement.classList.toggle('desktop-runtime', isDesktop)
+
+const { t, locale } = useI18n()
+watch(locale, language => {
+  document.documentElement.lang = language
+  document.title = `MiroFish Studio · ${t('common.desktopCaption')}`
+  window.mirofishDesktop?.setLanguage?.(language) // 托盘菜单跟着换
+}, { immediate: true })
 </script>
 
 <style>

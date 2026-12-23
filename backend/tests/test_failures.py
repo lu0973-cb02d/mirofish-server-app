@@ -57,6 +57,15 @@ def test_what_the_provider_says_is_kept_short():
     assert text.startswith("模型服务拒绝了请求：Error code: 400") and len(text) < 350
 
 
+@pytest.mark.parametrize("message, shown", [
+    ("模型服务拒绝了请求（HTTP 400）：invalid 'model'", "模型服务拒绝了请求（HTTP 400）：invalid 'model'"),
+    ("bad \"tools\"\nparameter", "模型服务拒绝了请求：bad \"tools\" parameter"),
+])
+def test_only_the_words_of_the_provider_are_shown(message, shown):
+    body = {"error": {"message": message, "type": "invalid_request_error", "code": "upstream_rejected"}}
+    assert explain_failure(openai_error(400, f"Error code: 400 - {body}")) == shown
+
+
 def _ask(monkeypatch, *answers):
     waits, left = [], list(answers)
     monkeypatch.setattr(llm_client.time, "sleep", waits.append)

@@ -10,13 +10,10 @@ project_root_env = os.path.join(os.path.dirname(__file__), '../../.env')
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get('MIROFISH_DATA_ROOT', PROJECT_ROOT)).resolve()
 
-if os.path.exists(project_root_env):
-    # Studio supplies a selected, encrypted preset through the process
-    # environment. A legacy .env must not silently override that selection.
-    load_dotenv(project_root_env, override=not bool(os.environ.get('MIROFISH_STUDIO_ROOT')))
-else:
-    # 如果根目录没有 .env，尝试加载环境变量（用于生产环境）
-    load_dotenv(override=True)
+# Studio supplies a selected, encrypted preset through the process environment. No .env may silently
+# override it: neither a legacy one here nor, without one here, any that lies in a folder above.
+load_dotenv(project_root_env if os.path.exists(project_root_env) else None,
+            override=not os.environ.get('MIROFISH_STUDIO_ROOT'))
 
 
 class Config:

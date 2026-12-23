@@ -17,6 +17,8 @@ let runtimeRoot = null
 let runtimeDataRoot = null
 let spawnedRuntime = false
 let quitting = false
+let language = 'zh' // 跟着界面里选的语言
+const say = (chinese, english) => language === 'en' ? english : chinese
 
 function packagedRoot() {
   const candidate = path.join(process.resourcesPath || '', 'mirofish')
@@ -27,7 +29,8 @@ function userConfigPath() { return path.join(app.getPath('userData'), 'desktop.j
 function readConfig() {
   try { return JSON.parse(fs.readFileSync(userConfigPath(), 'utf8')) } catch { return {} }
 }
-function writeConfig(value) {
+function writeConfig(changes) {
+  const value = { ...readConfig(), ...changes }
   fs.mkdirSync(path.dirname(userConfigPath()), { recursive: true })
   const temp = `${userConfigPath()}.${process.pid}.tmp`
   fs.writeFileSync(temp, JSON.stringify(value, null, 2), 'utf8')
@@ -93,7 +96,7 @@ async function startRuntime(root) {
   fs.mkdirSync(runtimeDataRoot, { recursive: true })
   if (await health()) return { ok: true, reused: true }
   const python = pythonFor(runtimeRoot)
-  if (!python) return { ok: false, error: '没有找到 MiroFish 运行环境。请先安装全量版，或选择已有的 MiroFish 工作目录。' }
+  if (!python) return { ok: false, error: say('没有找到 MiroFish 运行环境。请先安装全量版，或选择已有的 MiroFish 工作目录。', 'No MiroFish runtime was found. Install the full edition first, or choose an existing MiroFish folder.') }
   const frontendRoot = app.isPackaged && !packagedRoot()
     ? path.join(process.resourcesPath, 'frontend', 'dist')
     : ''
@@ -106,7 +109,7 @@ async function startRuntime(root) {
   spawnedRuntime = true
   runtimeProcess.once('exit', () => { runtimeProcess = null; spawnedRuntime = false })
   for (let i = 0; i < 60; i += 1) { if (await health()) return { ok: true, reused: false }; await new Promise(r => setTimeout(r, 500)) }
-  return { ok: false, error: 'MiroFish 工作台启动超时，请查看 studio_data/desktop.log。' }
+  return { ok: false, error: say('MiroFish 工作台启动超时，请查看 studio_data/desktop.log。', 'The MiroFish workbench did not start in time. Look at studio_data/desktop.log.') }
 }
 async function closeRuntime() {
   if (!spawnedRuntime) return
@@ -151,36 +154,50 @@ function buildTray() {
   const image = nativeImage.createFromPath(iconPath())
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image)
   tray.setToolTip(PRODUCT)
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开工作台', click: showWindow },
-    { type: 'separator' },
-    { label: '重启推演引擎', click: async () => { await fetchJson(`${LOCAL_URL}/studio-api/engine/restart`, { method: 'POST', headers: { 'X-MiroFish-Studio': '1', 'Content-Type': 'application/json' }, body: '{}' }); showWindow() } },
-    { label: '打开数据目录', click: () => runtimeDataRoot && shell.openPath(runtimeDataRoot) },
-    { type: 'separator' },
-    { label: '退出 MiroFish Studio', click: async () => { quitting = true; await closeRuntime(); app.quit() } }
-  ]))
   tray.on('double-click', showWindow)
 }
-async function selectRoot() { const result = await dialog.showOpenDialog(windowRef, { title: '选择 MiroFish 工作目录', properties: ['openDirectory'] }); return result.canceled ? '' : result.filePaths[0] }
-ipcMain.handle('desktop:get-status', async () => ({ root: runtimeRoot || resolveRoot(), ready: validRoot(runtimeRoot || resolveRoot()), running: await health() }))
+async function quit() { quitting = true; await closeRuntime(); app.quit() }
+function setMenus() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: PRODUCT, submenu: [
+    { label: say('刷新工作台', 'Reload the workbench'), accelerator: 'CmdOrCtrl+R', click: () => windowRef?.reload() },
+    { type: 'separator' },
+    { label: say('退出', 'Quit'), click: quit }
+  ] }]))
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: say('打开工作台', 'Open the workbench'), click: showWindow },
+    { type: 'separator' },
+    { label: say('重启推演引擎', 'Restart the engine'), click: async () => { await fetchJson(`${LOCAL_URL}/studio-api/engine/restart`, { method: 'POST', headers: { 'X-MiroFish-Studio': '1', 'Content-Type': 'application/json' }, body: '{}' }); showWindow() } },
+    { label: say('打开数据目录', 'Open the data folder'), click: () => runtimeDataRoot && shell.openPath(runtimeDataRoot) },
+    { type: 'separator' },
+    { label: say('退出 MiroFish Studio', 'Quit MiroFish Studio'), click: quit }
+  ]))
+}
+async function selectRoot() { const result = await dialog.showOpenDialog(windowRef, { title: say('选择 MiroFish 工作目录', 'Choose the MiroFish folder'), properties: ['openDirectory'] }); return result.canceled ? '' : result.filePaths[0] }
+ipcMain.handle('desktop:get-status', async () => ({ language, root: runtimeRoot || resolveRoot(), ready: validRoot(runtimeRoot || resolveRoot()), running: await health() }))
 ipcMain.handle('desktop:choose-root', async () => { const root = await selectRoot(); return root ? { root, ready: validRoot(root) } : {} })
-ipcMain.handle('desktop:set-root', async (_event, root) => { if (!validRoot(root)) return { ok: false, error: '该目录不像 MiroFish 工作目录，请选择包含 backend 和 local_studio 的文件夹。' }; writeConfig({ root: path.resolve(root) }); const result = await startRuntime(root); if (result.ok) await openWorkspace(); return result })
+ipcMain.handle('desktop:set-root', async (_event, root) => { if (!validRoot(root)) return { ok: false, error: say('该目录不像 MiroFish 工作目录，请选择包含 backend 和 local_studio 的文件夹。', 'This does not look like a MiroFish folder. Choose the one that contains backend and local_studio.') }; writeConfig({ root: path.resolve(root) }); const result = await startRuntime(root); if (result.ok) await openWorkspace(); return result })
 ipcMain.handle('desktop:restart-engine', async () => fetchJson(`${LOCAL_URL}/studio-api/engine/restart`, { method: 'POST', headers: { 'X-MiroFish-Studio': '1', 'Content-Type': 'application/json' }, body: '{}' }))
 ipcMain.handle('desktop:open-data-folder', () => runtimeDataRoot ? shell.openPath(runtimeDataRoot) : undefined)
 ipcMain.handle('desktop:open-guide', () => shell.openPath(path.join(runtimeRoot || '', 'STUDIO_README.md')))
 ipcMain.handle('desktop:show-window', showWindow)
-ipcMain.handle('desktop:quit', async () => { quitting = true; await closeRuntime(); app.quit() })
+ipcMain.handle('desktop:quit', quit)
+ipcMain.handle('desktop:set-language', (_event, chosen) => {
+  if (!['zh', 'en'].includes(chosen) || chosen === language) return
+  language = chosen
+  writeConfig({ language })
+  setMenus()
+})
 async function main() {
   const gotLock = app.requestSingleInstanceLock()
   if (!gotLock) return app.quit()
   app.on('second-instance', showWindow)
   await app.whenReady()
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: PRODUCT, submenu: [{ label: '刷新工作台', accelerator: 'CmdOrCtrl+R', click: () => windowRef?.reload() }, { type: 'separator' }, { label: '退出', click: async () => { quitting = true; await closeRuntime(); app.quit() } }] }]))
-  buildTray(); createWindow()
+  if (readConfig().language === 'en') language = 'en'
+  buildTray(); setMenus(); createWindow()
   const root = resolveRoot()
   const result = root ? await startRuntime(root) : { ok: false }
   if (result.ok) { writeConfig({ root }); await openWorkspace() } else await showSetup()
 }
 app.on('window-all-closed', event => event.preventDefault())
-app.on('before-quit', async event => { if (!quitting) { event.preventDefault(); quitting = true; await closeRuntime(); app.quit() } })
-main().catch(error => dialog.showErrorBox(PRODUCT, error.message || '桌面工作台启动失败'))
+app.on('before-quit', event => { if (!quitting) { event.preventDefault(); quit() } })
+main().catch(error => dialog.showErrorBox(PRODUCT, error.message || say('桌面工作台启动失败', 'The workbench could not be started')))

@@ -94,3 +94,5 @@ aside { position:sticky; top:calc(24px + var(--desktop-titlebar-height, 0px)); }
 @media(max-width:900px) { .create-grid { grid-template-columns:1fr; } aside { position:static; display:grid; grid-template-columns:1fr 1fr; gap:18px; } .submit-row { flex-wrap:wrap; } }
 @media(max-width:600px) { header { min-height:64px; padding:0 17px; gap:8px; } .brand { gap:7px; font-size:17px; } .brand span { display:none; } .back-link { padding:9px 6px; font-size:12px; } main { padding:24px 16px 36px; } h1 { font-size:25px; } section,.connection,.journey { padding:20px; border-radius:12px; } .create-grid { margin-top:22px; gap:20px; } aside { display:block; } .submit-row .primary { width:100%; } .dropzone { padding:18px 10px; gap:10px; } .field-meta { font-size:10px; } }
 @media(prefers-reduced-motion:reduce) { .new-workspace *,.new-workspace *:before,.new-workspace *:after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } main { animation:none; } }
+
+.header-actions { display:flex; align-items:center; gap:16px; }

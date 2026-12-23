@@ -1,0 +1,42 @@
+name: Server install
+
+# Installs on real, throwaway Ubuntu machines: update from 2.0.0 with the one-line command, log in through nginx,
+# start the engine inside the service's sandbox, fall back from a broken version, back up, uninstall and restore.
+on:
+  push:
+    paths:
+      - deploy/server/**
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - tests/server_install_check.py
+      - .github/workflows/server-install.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pack the previous release
+        run: git archive --format=tar.gz -o /tmp/previous.tgz v2.0.0
+
+      - name: Install, update, fall back, back up and restore
+        run: >-
+          sudo GITHUB_ACTIONS=true python3 tests/server_install_check.py
+          /tmp/previous.tgz "$GITHUB_REPOSITORY" "$GITHUB_SHA"

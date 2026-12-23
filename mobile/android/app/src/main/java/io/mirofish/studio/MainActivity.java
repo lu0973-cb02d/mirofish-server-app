@@ -7,6 +7,7 @@ public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle state) {
         registerPlugin(RunAlerts.class);
         registerPlugin(Exporter.class);
+        registerPlugin(SystemBars.class);
         super.onCreate(state);
     }
 }

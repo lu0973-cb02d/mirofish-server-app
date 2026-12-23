@@ -95,9 +95,9 @@ export async function setAlertsEnabled(on) {
   if (!on) await alerts?.cancel()
 }
 // 后台盯着这个项目，有进展时发通知。没开提醒或没给权限时什么也不做
-export async function watchProject(id, autoReport = false) {
+export async function watchProject(id) {
   if (!alerts || !(await alertsEnabled())) return false
-  try { await alerts.watch({ id, autoReport }); return true } catch { return false }
+  try { await alerts.watch({ id }); return true } catch { return false }
 }
 
 // 轮询助手：直到 check 返回真或出错；返回停止函数

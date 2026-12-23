@@ -115,13 +115,27 @@ def classify_call(error: object) -> Failure:
     return UNUSABLE if failure is UNKNOWN else failure
 
 
+# The model client prints the whole answer: "Error code: 400 - {'error': {'message': '...', 'code': ...}}".
+_ANSWER = re.compile(r"""Error code: \d+ - \{.*?['"]message['"]: (?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""", re.S)
+
+
+def _said(error: object) -> str:
+    """The error's own text, or only the provider's words when the model client has wrapped them."""
+    text = str(error).strip()
+    answer = _ANSWER.match(text)
+    words = re.sub(r"\\(.)", lambda escape: " " if escape[1] in "nrt" else escape[1], answer[1] or answer[2] or "") if answer else ""
+    return (words.strip() or text)[:300] or type(error).__name__
+
+
 def explain(error: object) -> str:
     """One sentence for the user about a failed step. Without a known cause it is the error's own text."""
     failure = classify(error)
     if failure.kind not in ("unknown", "rejected"):
         return failure.summary
-    text = str(error).strip()[:300] or type(error).__name__
-    return f"模型服务拒绝了请求：{text}" if failure.kind == "rejected" else text
+    text = _said(error)
+    # The Studio's model router has already said that it was a refusal.
+    routed = text.startswith(REJECTED.summary.split("。")[0])
+    return text if failure.kind == "unknown" or routed else f"模型服务拒绝了请求：{text}"
 
 
 def _last_exception(log_tail: str) -> str:

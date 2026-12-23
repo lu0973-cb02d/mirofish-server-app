@@ -17,7 +17,7 @@ defineProps({ active: String })
 </template>
 <style scoped>
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:space-around;align-items:center;
-  padding:8px 10px calc(var(--safe-bottom) + 10px);background:color-mix(in srgb,var(--surface) 92%,transparent);
+  padding:8px 10px calc(var(--safe-bottom) + 10px);background:var(--surface);background:color-mix(in srgb,var(--surface) 92%,transparent);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
 a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--mute);font-size:11px;font-weight:500;text-decoration:none;padding:4px;transition:color var(--t-mid)}
 a.on{color:var(--accent)}

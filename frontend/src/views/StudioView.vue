@@ -1,125 +1,125 @@
 <template>
   <div class="studio-shell">
-    <a class="skip-link" href="#studio-main">跳到工作台内容</a>
-    <aside class="studio-sidebar" aria-label="工作台导航">
-      <router-link class="studio-brand" to="/" aria-label="MiroFish Studio 工作台">
+    <a class="skip-link" href="#studio-main">{{ $t('studio.skipToContent') }}</a>
+    <aside class="studio-sidebar" :aria-label="$t('studio.navLabel')">
+      <router-link class="studio-brand" to="/" :aria-label="$t('studio.brandLabel')">
         <span class="brand-symbol"><Icon name="spark" /></span>
         <span class="brand-type">MiroFish<span>STUDIO <i v-if="status.version">v{{ status.version }}</i></span></span>
       </router-link>
-      <div class="sidebar-label">工作空间</div>
+      <div class="sidebar-label">{{ $t('studio.workspace') }}</div>
       <nav class="studio-nav">
         <button v-for="item in navigation" :key="item.id" type="button" :class="{ active: tab === item.id }" :aria-label="item.name" :title="item.name" :aria-current="tab === item.id ? 'page' : undefined" @click="setTab(item.id)">
           <Icon :name="item.icon" /><span>{{ item.name }}</span><Icon v-if="tab === item.id" class="nav-arrow" name="chevron" />
         </button>
       </nav>
       <div class="sidebar-bottom">
-        <button class="quit-studio" :disabled="!!action || status.busy || !connected" @click="quitStudio"><Icon name="power" /><span>退出工作台</span></button>
-        <div class="sidebar-note"><Icon name="shield" /><span>本机配置与记录<small>密钥加密保存</small></span></div>
-        <div class="studio-connection"><span class="status-dot" :class="{ good: connected, muted: !connected }"></span>{{ connected ? '本地工作台已连接' : initialLoading ? '正在连接工作台' : '工作台连接中断' }}</div>
+        <button class="quit-studio" :disabled="!!action || status.busy || !connected" @click="quitStudio"><Icon name="power" /><span>{{ $t('studio.quit') }}</span></button>
+        <div class="sidebar-note"><Icon name="shield" /><span>{{ $t('studio.localData') }}<small>{{ $t('studio.keysEncrypted') }}</small></span></div>
+        <div class="studio-connection"><span class="status-dot" :class="{ good: connected, muted: !connected }"></span>{{ connected ? $t('studio.localStudioConnected') : initialLoading ? $t('studio.connectingStudio') : $t('studio.studioDisconnected') }}</div>
       </div>
     </aside>
 
     <main id="studio-main" class="studio-main" tabindex="-1">
       <header class="topbar">
-        <div class="breadcrumb">本地工作台 <span>/</span> <strong>{{ currentNavigation.name }}</strong></div>
-        <div class="topbar-actions"><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? '本地服务已连接' : initialLoading ? '正在连接' : '连接中断' }}</span><span v-if="status.version" class="version-pill">v{{ status.version }}</span><button class="icon-button" type="button" aria-label="刷新工作台状态" title="刷新状态" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
+        <div class="breadcrumb">{{ $t('studio.localStudio') }} <span>/</span> <strong>{{ currentNavigation.name }}</strong></div>
+        <div class="topbar-actions"><LanguageSwitcher /><span class="topbar-status"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span>{{ connected ? $t('studio.serviceConnected') : initialLoading ? $t('studio.connecting') : $t('studio.disconnected') }}</span><span v-if="status.version" class="version-pill">v{{ status.version }}</span><button class="icon-button" type="button" :aria-label="$t('studio.refreshStatusLabel')" :title="$t('studio.refreshStatus')" :disabled="refreshing" @click="refreshAll"><Icon name="refresh" :class="{ spinning: refreshing }" /></button></div>
       </header>
 
       <div class="workspace">
         <Transition name="feedback" mode="out-in">
-          <div v-if="closedByUser" key="closed" class="alert alert-success" role="status"><Icon name="check" /><p>工作台已退出，配置与记录已保留。再次使用时双击桌面上的「MiroFish 工作台」。</p></div>
-          <div v-else-if="!connected && !initialLoading" key="disconnected" class="alert alert-error connection-alert" role="alert"><Icon name="info" /><div><strong>暂时无法连接本地工作台</strong><p>{{ connectionError }}</p></div><button class="button button-small button-soft" :disabled="refreshing" @click="refreshAll">重新连接</button></div>
+          <div v-if="closedByUser" key="closed" class="alert alert-success" role="status"><Icon name="check" /><p>{{ $t('studio.closedMessage') }}</p></div>
+          <div v-else-if="!connected && !initialLoading" key="disconnected" class="alert alert-error connection-alert" role="alert"><Icon name="info" /><div><strong>{{ $t('studio.cannotConnect') }}</strong><p>{{ connectionError || $t('studio.connectionHint') }}</p></div><button class="button button-small button-soft" :disabled="refreshing" @click="refreshAll">{{ $t('studio.reconnect') }}</button></div>
         </Transition>
         <Transition name="feedback" mode="out-in">
-          <div v-if="notice" :key="notice.message" class="alert notice" :class="notice.type === 'error' ? 'alert-error' : 'alert-success'" :role="notice.type === 'error' ? 'alert' : 'status'"><Icon :name="notice.type === 'error' ? 'info' : 'check'" /><p>{{ notice.message }}</p><button class="icon-button" type="button" aria-label="关闭提示" @click="notice = null"><Icon name="close" /></button></div>
+          <div v-if="notice" :key="notice.message" class="alert notice" :class="notice.type === 'error' ? 'alert-error' : 'alert-success'" :role="notice.type === 'error' ? 'alert' : 'status'"><Icon :name="notice.type === 'error' ? 'info' : 'check'" /><p>{{ notice.message }}</p><button class="icon-button" type="button" :aria-label="$t('graph.closeHint')" @click="notice = null"><Icon name="close" /></button></div>
         </Transition>
 
         <Transition name="workspace-pane" mode="out-in" appear>
         <div :key="tab" class="tab-pane" :aria-label="currentNavigation.name">
         <template v-if="tab === 'dashboard'">
           <section class="page-heading">
-            <div><h1>工作台</h1><p class="page-description">管理运行状态、当前配置和最近的推演。</p></div>
+            <div><h1>{{ $t('studio.dashboardTitle') }}</h1><p class="page-description">{{ $t('studio.dashboardDesc') }}</p></div>
             <button class="button button-primary" :disabled="initialLoading || !!action || !connected" @click="primaryAction"><Icon :name="primaryActionIcon" />{{ primaryActionLabel }}<Icon name="arrow" /></button>
           </section>
 
           <div class="dashboard-top">
             <section class="launch-card">
-              <div class="launch-copy"><div><span class="section-kicker">运行准备</span><h2>{{ canCreate ? '配置已就绪' : '确认配置，开始推演' }}</h2><p>模型、记忆连接与引擎状态，一目了然。</p></div><span class="setup-summary" :class="{ ready: canCreate }"><strong>{{ Number(modelReady) + Number(zepReady) + Number(engineReady) }}<small>/ 3</small></strong><span>已就绪</span></span></div>
+              <div class="launch-copy"><div><span class="section-kicker">{{ $t('studio.readiness') }}</span><h2>{{ canCreate ? $t('studio.configReady') : $t('studio.confirmConfig') }}</h2><p>{{ $t('studio.readinessDesc') }}</p></div><span class="setup-summary" :class="{ ready: canCreate }"><strong>{{ Number(modelReady) + Number(zepReady) + Number(engineReady) }}<small>/ 3</small></strong><span>{{ $t('studio.ready') }}</span></span></div>
               <div class="setup-steps">
-                <button class="setup-step" :class="{ complete: modelReady }" @click="setTab('models')"><span class="step-number"><Icon v-if="modelReady" name="check" /><template v-else>01</template></span><span><strong>选择 AI 模型</strong><small>{{ modelReady ? activeModel.name : '保存地址、密钥与模型' }}</small></span><Icon name="chevron" /></button>
-                <button class="setup-step" :class="{ complete: zepReady }" @click="setTab('zep')"><span class="step-number"><Icon v-if="zepReady" name="check" /><template v-else>02</template></span><span><strong>连接 Zep 记忆</strong><small>{{ zepReady ? status.zep?.active_name || activeZep.name : '配置连接和备用密钥' }}</small></span><Icon name="chevron" /></button>
-                <button class="setup-step" :class="{ complete: engineReady }" :disabled="!!action || !connected" @click="engineReady ? openNew() : engineAction('start')"><span class="step-number"><Icon v-if="engineReady" name="check" /><template v-else>03</template></span><span><strong>{{ engineReady ? '创建新的推演' : '启动推演引擎' }}</strong><small>{{ engineReady ? canCreate ? '从一份材料、一个问题开始' : '完成上面的配置后即可开始' : '启动后即可进入推演流程' }}</small></span><Icon :name="action === 'engine-start' ? 'loader' : 'arrow'" :class="{ spinning: action === 'engine-start' }" /></button>
+                <button class="setup-step" :class="{ complete: modelReady }" @click="setTab('models')"><span class="step-number"><Icon v-if="modelReady" name="check" /><template v-else>01</template></span><span><strong>{{ $t('studio.chooseModel') }}</strong><small>{{ modelReady ? activeModel.name : $t('studio.chooseModelHint') }}</small></span><Icon name="chevron" /></button>
+                <button class="setup-step" :class="{ complete: zepReady }" @click="setTab('zep')"><span class="step-number"><Icon v-if="zepReady" name="check" /><template v-else>02</template></span><span><strong>{{ $t('studio.connectZep') }}</strong><small>{{ zepReady ? activeZep.name : $t('studio.connectZepHint') }}</small></span><Icon name="chevron" /></button>
+                <button class="setup-step" :class="{ complete: engineReady }" :disabled="!!action || !connected" @click="engineReady ? openNew() : engineAction('start')"><span class="step-number"><Icon v-if="engineReady" name="check" /><template v-else>03</template></span><span><strong>{{ engineReady ? $t('studio.createNewRun') : $t('studio.startSimulationEngine') }}</strong><small>{{ engineReady ? canCreate ? $t('studio.startFromMaterial') : $t('studio.finishSetupFirst') : $t('studio.startThenSimulate') }}</small></span><Icon :name="action === 'engine-start' ? 'loader' : 'arrow'" :class="{ spinning: action === 'engine-start' }" /></button>
               </div>
             </section>
 
             <section class="surface engine-card" aria-labelledby="engine-title">
-              <div class="section-title"><h2 id="engine-title">推演引擎</h2><span class="badge" :class="engineBadgeClass"><span class="status-dot" :class="engineReady ? 'good' : 'muted'"></span>{{ engineLabel }}</span></div>
-              <div class="engine-visual" :class="{ ready: engineReady }"><Icon name="power" /><span>{{ engineReady ? '引擎已就绪' : status.engine?.state === 'starting' ? '正在准备环境' : status.engine?.state === 'error' ? '需要检查连接' : '等待启动' }}</span></div>
-              <p class="engine-message">{{ status.engine?.message || (initialLoading ? '正在读取运行状态…' : '启动本地引擎，开始创建与查看推演。') }}</p>
-              <div v-if="status.busy" class="inline-info"><Icon name="activity" /><span>有任务正在进行，完成后可切换或重启。</span></div>
-              <div v-else-if="status.engine?.interview_count" class="inline-info"><Icon name="info" /><span>{{ status.engine.interview_count }} 个已完成推演仍可采访。停止或重启引擎会关闭采访环境。</span></div>
+              <div class="section-title"><h2 id="engine-title">{{ $t('studio.engineTitle') }}</h2><span class="badge" :class="engineBadgeClass"><span class="status-dot" :class="engineReady ? 'good' : 'muted'"></span>{{ engineLabel }}</span></div>
+              <div class="engine-visual" :class="{ ready: engineReady }"><Icon name="power" /><span>{{ engineReady ? $t('studio.engineReady') : status.engine?.state === 'starting' ? $t('studio.preparingEnv') : status.engine?.state === 'error' ? $t('studio.checkConnection') : $t('studio.waitingStart') }}</span></div>
+              <p class="engine-message">{{ status.engine?.message || (initialLoading ? $t('studio.readingStatus') : $t('studio.startEngineHint')) }}</p>
+              <div v-if="status.busy" class="inline-info"><Icon name="activity" /><span>{{ $t('studio.busyHint') }}</span></div>
+              <div v-else-if="status.engine?.interview_count" class="inline-info"><Icon name="info" /><span>{{ $t('studio.interviewHint', { count: status.engine.interview_count }) }}</span></div>
               <div class="engine-controls">
-                <button v-if="!engineReady && status.engine?.state !== 'starting'" class="button button-primary" :disabled="!!action || !connected" @click="engineAction('start')"><Icon :name="action === 'engine-start' ? 'loader' : 'play'" :class="{ spinning: action === 'engine-start' }" />{{ action === 'engine-start' ? '正在启动…' : '启动引擎' }}</button>
-                <template v-else><button class="button button-soft" :disabled="!!action || status.busy || status.engine?.state === 'starting' || !connected" @click="engineAction('restart')"><Icon :name="action === 'engine-restart' ? 'loader' : 'refresh'" :class="{ spinning: action === 'engine-restart' }" />{{ action === 'engine-restart' ? '重启中…' : '重启' }}</button><button class="button button-outline" :disabled="!!action || status.busy || status.engine?.state === 'starting' || !connected" @click="engineAction('stop')"><Icon :name="action === 'engine-stop' ? 'loader' : 'stop'" :class="{ spinning: action === 'engine-stop' }" />{{ action === 'engine-stop' ? '停止中…' : '停止' }}</button></template>
+                <button v-if="!engineReady && status.engine?.state !== 'starting'" class="button button-primary" :disabled="!!action || !connected" @click="engineAction('start')"><Icon :name="action === 'engine-start' ? 'loader' : 'play'" :class="{ spinning: action === 'engine-start' }" />{{ action === 'engine-start' ? $t('studio.starting') : $t('studio.startEngine') }}</button>
+                <template v-else><button class="button button-soft" :disabled="!!action || status.busy || status.engine?.state === 'starting' || !connected" @click="engineAction('restart')"><Icon :name="action === 'engine-restart' ? 'loader' : 'refresh'" :class="{ spinning: action === 'engine-restart' }" />{{ action === 'engine-restart' ? $t('studio.restarting') : $t('studio.restart') }}</button><button class="button button-outline" :disabled="!!action || status.busy || status.engine?.state === 'starting' || !connected" @click="engineAction('stop')"><Icon :name="action === 'engine-stop' ? 'loader' : 'stop'" :class="{ spinning: action === 'engine-stop' }" />{{ action === 'engine-stop' ? $t('studio.stopping') : $t('studio.stop') }}</button></template>
               </div>
-              <div class="engine-foot"><span>每 5 秒自动更新</span><span v-if="engineReady && status.uptime_seconds != null">已运行 {{ formatUptime(status.uptime_seconds) }}</span><span v-else>仅在本机运行</span></div>
+              <div class="engine-foot"><span>{{ $t('studio.autoRefresh') }}</span><span v-if="engineReady && status.uptime_seconds != null">{{ $t('studio.uptime', { time: formatUptime(status.uptime_seconds) }) }}</span><span v-else>{{ $t('studio.localOnly') }}</span></div>
             </section>
           </div>
 
-          <section class="stat-grid" aria-label="本机记录概览">
-            <div v-for="metric in metrics" :key="metric.name" class="surface stat-card"><span class="stat-icon"><Icon :name="metric.icon" /></span><div><span class="stat-label">{{ metric.name }}</span><strong>{{ initialLoading || !hasStatus ? '—' : metric.value }}</strong></div><span class="stat-caption">本机保存</span></div>
+          <section class="stat-grid" :aria-label="$t('studio.statsLabel')">
+            <div v-for="metric in metrics" :key="metric.name" class="surface stat-card"><span class="stat-icon"><Icon :name="metric.icon" /></span><div><span class="stat-label">{{ metric.name }}</span><strong>{{ initialLoading || !hasStatus ? '—' : metric.value }}</strong></div><span class="stat-caption">{{ $t('studio.savedLocally') }}</span></div>
           </section>
 
           <div class="dashboard-bottom">
-            <section class="surface recent-card"><div class="section-title"><h2>最近的推演</h2><button class="text-button" @click="setTab('records')">全部记录<Icon name="arrow" /></button></div><div v-if="recordsLoading" class="empty-state compact"><Icon class="spinning" name="loader" /><p>正在读取记录…</p></div><div v-else-if="recordsError" class="empty-state compact"><Icon name="info" /><p>{{ recordsError }}</p><button class="text-button" @click="loadRecords">重试</button></div><div v-else-if="!recentProjects.length" class="empty-state compact"><span class="empty-icon"><Icon name="folder" /></span><h3>还没有推演项目</h3><p>创建推演后，最近的项目会出现在这里。</p><button class="text-button" :disabled="!canCreate" @click="openNew">创建第一条推演<Icon name="arrow" /></button></div><div v-else class="recent-list"><button v-for="project in recentProjects" :key="project.project_id" class="recent-row" :disabled="!engineReady" @click="openRecord(project)"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><span class="recent-main"><strong>{{ project.name || '未命名推演' }}</strong><small>{{ formatDate(project.created_at) }}</small></span><span class="badge badge-neutral">{{ projectStatus(project) }}</span><Icon name="chevron" /></button></div><p v-if="recentProjects.length && !engineReady" class="card-bottom-note">启动引擎后，即可打开已有项目。</p></section>
-            <section class="surface current-card"><div class="section-title"><h2>当前配置</h2><span class="quiet-label">新任务使用</span></div><button class="current-config" @click="setTab('models')"><span class="config-icon"><Icon name="cpu" /></span><span><small>AI 模型</small><strong>{{ activeModel?.name || '尚未选择模型预设' }}</strong><em>{{ activeModel?.model || '添加并设为当前，即可使用' }}</em></span><Icon name="chevron" /></button><button class="current-config" @click="setTab('zep')"><span class="config-icon"><Icon name="link" /></span><span><small>Zep 记忆连接</small><strong>{{ status.zep?.active_name || activeZep?.name || '尚未配置 Zep' }}</strong><em>{{ config.auto_zep ? '自动切换已开启' : '自动切换已关闭' }} · {{ config.zep.length }} 个已存连接</em></span><Icon name="chevron" /></button><div class="local-note"><Icon name="shield" /><p>密钥由本机加密保存；调用时发送给你配置的服务。</p></div></section>
+            <section class="surface recent-card"><div class="section-title"><h2>{{ $t('studio.recentRuns') }}</h2><button class="text-button" @click="setTab('records')">{{ $t('studio.allRecords') }}<Icon name="arrow" /></button></div><div v-if="recordsLoading" class="empty-state compact"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingRecords') }}</p></div><div v-else-if="recordsError" class="empty-state compact"><Icon name="info" /><p>{{ recordsError }}</p><button class="text-button" @click="loadRecords">{{ $t('common.retry') }}</button></div><div v-else-if="!recentProjects.length" class="empty-state compact"><span class="empty-icon"><Icon name="folder" /></span><h3>{{ $t('studio.noProjects') }}</h3><p>{{ $t('studio.noProjectsDesc') }}</p><button class="text-button" :disabled="!canCreate" @click="openNew">{{ $t('studio.createFirst') }}<Icon name="arrow" /></button></div><div v-else class="recent-list"><button v-for="project in recentProjects" :key="project.project_id" class="recent-row" :disabled="!engineReady" @click="openRecord(project)"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><span class="recent-main"><strong>{{ project.name || $t('studio.untitled') }}</strong><small>{{ formatDate(project.created_at) }}</small></span><span class="badge badge-neutral">{{ projectStatus(project) }}</span><Icon name="chevron" /></button></div><p v-if="recentProjects.length && !engineReady" class="card-bottom-note">{{ $t('studio.startEngineToOpen') }}</p></section>
+            <section class="surface current-card"><div class="section-title"><h2>{{ $t('studio.currentConfig') }}</h2><span class="quiet-label">{{ $t('studio.usedByNewTasks') }}</span></div><button class="current-config" @click="setTab('models')"><span class="config-icon"><Icon name="cpu" /></span><span><small>{{ $t('studio.aiModel') }}</small><strong>{{ activeModel?.name || $t('studio.noModelPreset') }}</strong><em>{{ activeModel?.model || $t('studio.addAndActivate') }}</em></span><Icon name="chevron" /></button><button class="current-config" @click="setTab('zep')"><span class="config-icon"><Icon name="link" /></span><span><small>{{ $t('studio.zepMemory') }}</small><strong>{{ activeZep?.name || $t('studio.zepNotConfigured') }}</strong><em>{{ config.auto_zep ? $t('studio.autoSwitchOn') : $t('studio.autoSwitchOff') }} · {{ $t('studio.savedConnectionCount', { count: config.zep.length }) }}</em></span><Icon name="chevron" /></button><div class="local-note"><Icon name="shield" /><p>{{ $t('studio.keysNote') }}</p></div></section>
           </div>
-          <details class="logs-panel" @toggle="onLogsToggle"><summary><span><Icon name="activity" />运行日志</span><span>遇到问题时查看<Icon name="chevron" /></span></summary><div class="logs-toolbar"><span>最近的运行信息</span><button class="text-button" :disabled="logsLoading" @click="loadLogs"><Icon name="refresh" :class="{ spinning: logsLoading }" />刷新</button></div><pre class="log-output">{{ logsLoading && !logs.length ? '正在读取日志…' : logsError || logs.join('\n') || '暂无运行日志。' }}</pre></details>
+          <details class="logs-panel" @toggle="onLogsToggle"><summary><span><Icon name="activity" />{{ $t('studio.runLogs') }}</span><span>{{ $t('studio.logsWhen') }}<Icon name="chevron" /></span></summary><div class="logs-toolbar"><span>{{ $t('studio.recentLogs') }}</span><button class="text-button" :disabled="logsLoading" @click="loadLogs"><Icon name="refresh" :class="{ spinning: logsLoading }" />{{ $t('studio.refresh') }}</button></div><pre class="log-output">{{ logsLoading && !logs.length ? $t('studio.readingLogs') : logsError || logs.join('\n') || $t('studio.noLogs') }}</pre></details>
         </template>
 
         <template v-else-if="tab === 'models'">
-          <section class="page-heading"><div><h1>模型预设</h1><p class="page-description">保存服务地址与模型，按任务切换正在使用的预设。</p></div><button class="button button-primary" :disabled="!!action" @click="newModel"><Icon name="plus" />添加模型预设</button></section>
-          <div v-if="status.busy" class="alert alert-info"><Icon name="info" /><p>当前有任务进行中。你可以保存新预设，任务结束后再切换正在使用的配置。</p></div>
+          <section class="page-heading"><div><h1>{{ $t('studio.modelsTitle') }}</h1><p class="page-description">{{ $t('studio.modelsDesc') }}</p></div><button class="button button-primary" :disabled="!!action" @click="newModel"><Icon name="plus" />{{ $t('studio.addModelPreset') }}</button></section>
+          <div v-if="status.busy" class="alert alert-info"><Icon name="info" /><p>{{ $t('studio.busySaveModel') }}</p></div>
           <div class="config-layout">
-            <section class="config-list-section" aria-labelledby="models-title"><div class="list-heading"><h2 id="models-title">已保存的预设 <span>{{ config.models.length }}</span></h2><span class="quiet-label">保存后随时使用</span></div>
-              <div v-if="initialLoading" class="surface empty-state"><Icon class="spinning" name="loader" /><p>正在读取预设…</p></div>
-              <div v-else-if="!config.models.length" class="surface empty-state tall-empty"><span class="empty-icon"><Icon name="cpu" /></span><h3>添加你的第一个模型</h3><p>填入服务地址与 API Key，获取模型列表，<br>保存为你的第一套预设。</p><div class="empty-tip"><Icon name="arrow" />从右侧表单开始</div></div>
-              <article v-for="model in config.models" :key="model.id" class="surface preset-card" :class="{ selected: model.id === config.active_model_id, editing: model.id === modelForm.id }"><div class="preset-top"><span class="preset-icon"><Icon name="cpu" /></span><div class="preset-title"><h3>{{ model.name }}</h3><span>{{ endpointLabel(model.base_url) }}</span></div><span v-if="model.id === config.active_model_id" class="badge badge-green"><Icon name="check" />当前使用</span></div><div class="model-name">{{ model.model || '尚未设置模型' }}</div><div class="preset-details"><span><span class="status-dot" :class="model.has_key ? 'good' : 'muted'"></span>{{ model.has_key ? `密钥已保存${model.key_hint ? ' · ' + model.key_hint : ''}` : '尚未保存密钥' }}</span><span v-if="model.enabled === false">已停用</span></div><div class="preset-actions"><button class="button button-small" :class="model.id === config.active_model_id ? 'button-soft' : 'button-primary'" :disabled="!!action || model.id === config.active_model_id || !modelHasCredentials(model) || !model.model || model.enabled === false || status.busy" @click="activateModel(model)"><Icon v-if="action === `activate-model-${model.id}`" class="spinning" name="loader" /><Icon v-else :name="model.id === config.active_model_id ? 'check' : 'play'" />{{ model.id === config.active_model_id ? '正在使用' : action === `activate-model-${model.id}` ? '切换中…' : '设为当前' }}</button><div><button class="icon-button" :disabled="!!action" :aria-label="`编辑 ${model.name}`" title="编辑预设" @click="editModel(model)"><Icon name="edit" /></button><button class="icon-button danger-icon" :disabled="!!action || status.busy" :aria-label="`删除 ${model.name}`" title="删除预设" @click="deleteModel(model)"><Icon name="trash" /></button></div></div></article>
-              <p class="section-footnote"><Icon name="info" />启用后用于新任务。已有采访环境保留原配置；任务进行中请在完成后切换。</p>
+            <section class="config-list-section" aria-labelledby="models-title"><div class="list-heading"><h2 id="models-title">{{ $t('studio.savedPresets') }} <span>{{ config.models.length }}</span></h2><span class="quiet-label">{{ $t('studio.savedUseAnytime') }}</span></div>
+              <div v-if="initialLoading" class="surface empty-state"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingPresets') }}</p></div>
+              <div v-else-if="!config.models.length" class="surface empty-state tall-empty"><span class="empty-icon"><Icon name="cpu" /></span><h3>{{ $t('studio.firstModel') }}</h3><p>{{ $t('studio.firstModelLine1') }}<br>{{ $t('studio.firstModelLine2') }}</p><div class="empty-tip"><Icon name="arrow" />{{ $t('studio.startFromForm') }}</div></div>
+              <article v-for="model in config.models" :key="model.id" class="surface preset-card" :class="{ selected: model.id === config.active_model_id, editing: model.id === modelForm.id }"><div class="preset-top"><span class="preset-icon"><Icon name="cpu" /></span><div class="preset-title"><h3>{{ model.name }}</h3><span>{{ endpointLabel(model.base_url) }}</span></div><span v-if="model.id === config.active_model_id" class="badge badge-green"><Icon name="check" />{{ $t('studio.inUseNow') }}</span></div><div class="model-name">{{ model.model || $t('studio.noModelSet') }}</div><div class="preset-details"><span><span class="status-dot" :class="model.has_key ? 'good' : 'muted'"></span>{{ model.has_key ? `${$t('studio.keySaved')}${model.key_hint ? ' · ' + model.key_hint : ''}` : $t('studio.noKey') }}</span><span v-if="model.enabled === false">{{ $t('studio.disabled') }}</span></div><div class="preset-actions"><button class="button button-small" :class="model.id === config.active_model_id ? 'button-soft' : 'button-primary'" :disabled="!!action || model.id === config.active_model_id || !modelHasCredentials(model) || !model.model || model.enabled === false || status.busy" @click="activateModel(model)"><Icon v-if="action === `activate-model-${model.id}`" class="spinning" name="loader" /><Icon v-else :name="model.id === config.active_model_id ? 'check' : 'play'" />{{ model.id === config.active_model_id ? $t('studio.active') : action === `activate-model-${model.id}` ? $t('studio.switching') : $t('studio.setCurrent') }}</button><div><button class="icon-button" :disabled="!!action" :aria-label="$t('studio.editNamed', { name: model.name })" :title="$t('studio.editPreset')" @click="editModel(model)"><Icon name="edit" /></button><button class="icon-button danger-icon" :disabled="!!action || status.busy" :aria-label="$t('studio.deleteNamed', { name: model.name })" :title="$t('studio.deletePreset')" @click="deleteModel(model)"><Icon name="trash" /></button></div></div></article>
+              <p class="section-footnote"><Icon name="info" />{{ $t('studio.modelFootnote') }}</p>
             </section>
 
-            <section class="surface editor-panel" aria-labelledby="model-editor-title"><div class="editor-title"><div><span class="section-kicker">{{ modelForm.id ? 'EDIT PRESET' : 'NEW PRESET' }}</span><h2 id="model-editor-title">{{ modelForm.id ? '编辑模型预设' : '添加模型预设' }}</h2></div><button v-if="modelForm.id" class="text-button" :disabled="!!action" @click="newModel">新建</button></div>
-              <form @submit.prevent="saveModel"><fieldset :disabled="!!action"><div v-if="config.presets.length" class="form-field"><label for="model-provider">快速填入服务地址 <span class="optional">可选</span></label><select id="model-provider" v-model="quickPreset" @change="applyQuickPreset"><option value="">自定义 / 选择服务商</option><option v-for="(preset, index) in config.presets" :key="preset.name" :value="String(index)">{{ preset.name }}</option></select></div>
-                <div class="form-field"><label for="model-name">预设名称</label><input id="model-name" ref="modelNameInput" v-model.trim="modelForm.name" required maxlength="80" placeholder="例如：日常推演 · 快速模型" autocomplete="off" /></div>
-                <div class="form-field"><label for="model-base-url">服务地址 <span class="field-en">Base URL</span></label><input id="model-base-url" v-model.trim="modelForm.base_url" type="url" required placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off" aria-describedby="base-url-help" /><p id="base-url-help" class="field-help">填写兼容 OpenAI 的完整接口基础地址。</p></div>
-                <div class="form-field"><label for="model-key">API Key <span v-if="editingModel?.has_key" class="saved-label">已保存</span></label><div class="input-with-button"><input id="model-key" v-model.trim="modelForm.key" :type="showModelKey ? 'text' : 'password'" :required="!editingModel?.has_key && !isLocalEndpoint(modelForm.base_url)" :placeholder="editingModel?.has_key ? '留空保留已保存的密钥' : '粘贴你的 API Key'" autocomplete="off" spellcheck="false" /><button class="icon-button" type="button" :aria-label="showModelKey ? '隐藏模型密钥' : '显示模型密钥'" :aria-pressed="showModelKey" @click="showModelKey = !showModelKey"><Icon :name="showModelKey ? 'eye-off' : 'eye'" /></button></div></div>
-                <div class="form-field"><div class="field-label-row"><label for="model-id">模型名称</label><button class="text-button" type="button" :disabled="!modelForm.base_url || (!modelForm.key && !editingModel?.has_key && !isLocalEndpoint(modelForm.base_url))" @click="discoverModels"><Icon :name="action === 'discover-models' ? 'loader' : 'refresh'" :class="{ spinning: action === 'discover-models' }" />{{ action === 'discover-models' ? '正在获取…' : '获取模型' }}</button></div><input id="model-id" v-model.trim="modelForm.model" list="studio-model-options" required placeholder="获取后选择，或手动输入模型名称" autocomplete="off" spellcheck="false" /><datalist id="studio-model-options"><option v-for="name in discoveredModels" :key="name" :value="name" /></datalist><p class="field-help">{{ discoveredModels.length ? `已获取 ${discoveredModels.length} 个模型，点击输入框选择，也可输入关键字。` : '有些服务不提供模型列表，可以直接填写准确名称。' }}</p></div>
-              </fieldset><Transition name="feedback" mode="out-in"><div v-if="modelFeedback" :key="modelFeedback.message" class="form-feedback" :class="modelFeedback.type" :role="modelFeedback.type === 'error' ? 'alert' : 'status'"><Icon :name="modelFeedback.type === 'error' ? 'info' : 'check'" /><span>{{ modelFeedback.message }}</span></div></Transition><div class="form-actions"><button class="button button-outline" type="button" :disabled="!!action || !connected" @click="testModel"><Icon :name="action === 'test-model' ? 'loader' : 'activity'" :class="{ spinning: action === 'test-model' }" />{{ action === 'test-model' ? '测试中…' : '测试连接' }}</button><button class="button button-primary" type="submit" :disabled="!!action || !connected"><Icon :name="action === 'save-model' ? 'loader' : 'check'" :class="{ spinning: action === 'save-model' }" />{{ action === 'save-model' ? '保存中…' : '保存预设' }}</button></div><p class="form-footer">{{ modelForm.id && modelForm.id === config.active_model_id ? '当前预设保存后，将直接用于新任务。' : '保存后，在预设卡片点击「设为当前」即可切换。' }}</p></form>
+            <section class="surface editor-panel" aria-labelledby="model-editor-title"><div class="editor-title"><div><span class="section-kicker">{{ modelForm.id ? 'EDIT PRESET' : 'NEW PRESET' }}</span><h2 id="model-editor-title">{{ modelForm.id ? $t('studio.editModelPreset') : $t('studio.addModelPreset') }}</h2></div><button v-if="modelForm.id" class="text-button" :disabled="!!action" @click="newModel">{{ $t('studio.createNew') }}</button></div>
+              <form @submit.prevent="saveModel"><fieldset :disabled="!!action"><div v-if="config.presets.length" class="form-field"><label for="model-provider">{{ $t('studio.quickFill') }} <span class="optional">{{ $t('studio.optional') }}</span></label><select id="model-provider" v-model="quickPreset" @change="applyQuickPreset"><option value="">{{ $t('studio.customProvider') }}</option><option v-for="(preset, index) in config.presets" :key="preset.name" :value="String(index)">{{ preset.name }}</option></select></div>
+                <div class="form-field"><label for="model-name">{{ $t('studio.presetName') }}</label><input id="model-name" ref="modelNameInput" v-model.trim="modelForm.name" required maxlength="80" :placeholder="$t('studio.presetNameExample')" autocomplete="off" /></div>
+                <div class="form-field"><label for="model-base-url">{{ $t('studio.baseUrl') }} <span class="field-en">{{ $t('studio.baseUrlAside') }}</span></label><input id="model-base-url" v-model.trim="modelForm.base_url" type="url" required placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off" aria-describedby="base-url-help" /><p id="base-url-help" class="field-help">{{ $t('studio.baseUrlHelp') }}</p></div>
+                <div class="form-field"><label for="model-key">API Key <span v-if="editingModel?.has_key" class="saved-label">{{ $t('studio.saved') }}</span></label><div class="input-with-button"><input id="model-key" v-model.trim="modelForm.key" :type="showModelKey ? 'text' : 'password'" :required="!editingModel?.has_key && !isLocalEndpoint(modelForm.base_url)" :placeholder="editingModel?.has_key ? $t('studio.keepKey') : $t('studio.pasteKey')" autocomplete="off" spellcheck="false" /><button class="icon-button" type="button" :aria-label="showModelKey ? $t('studio.hideModelKey') : $t('studio.showModelKey')" :aria-pressed="showModelKey" @click="showModelKey = !showModelKey"><Icon :name="showModelKey ? 'eye-off' : 'eye'" /></button></div></div>
+                <div class="form-field"><div class="field-label-row"><label for="model-id">{{ $t('studio.modelName') }}</label><button class="text-button" type="button" :disabled="!modelForm.base_url || (!modelForm.key && !editingModel?.has_key && !isLocalEndpoint(modelForm.base_url))" @click="discoverModels"><Icon :name="action === 'discover-models' ? 'loader' : 'refresh'" :class="{ spinning: action === 'discover-models' }" />{{ action === 'discover-models' ? $t('studio.fetching') : $t('studio.fetchModels') }}</button></div><input id="model-id" v-model.trim="modelForm.model" list="studio-model-options" required :placeholder="$t('studio.modelNamePlaceholder')" autocomplete="off" spellcheck="false" /><datalist id="studio-model-options"><option v-for="name in discoveredModels" :key="name" :value="name" /></datalist><p class="field-help">{{ discoveredModels.length ? $t('studio.modelsFetchedHint', { count: discoveredModels.length }) : $t('studio.noModelListHint') }}</p></div>
+              </fieldset><Transition name="feedback" mode="out-in"><div v-if="modelFeedback" :key="modelFeedback.message" class="form-feedback" :class="modelFeedback.type" :role="modelFeedback.type === 'error' ? 'alert' : 'status'"><Icon :name="modelFeedback.type === 'error' ? 'info' : 'check'" /><span>{{ modelFeedback.message }}</span></div></Transition><div class="form-actions"><button class="button button-outline" type="button" :disabled="!!action || !connected" @click="testModel"><Icon :name="action === 'test-model' ? 'loader' : 'activity'" :class="{ spinning: action === 'test-model' }" />{{ action === 'test-model' ? $t('studio.testing') : $t('studio.testConnection') }}</button><button class="button button-primary" type="submit" :disabled="!!action || !connected"><Icon :name="action === 'save-model' ? 'loader' : 'check'" :class="{ spinning: action === 'save-model' }" />{{ action === 'save-model' ? $t('studio.saving') : $t('studio.savePreset') }}</button></div><p class="form-footer">{{ modelForm.id && modelForm.id === config.active_model_id ? $t('studio.footerActivePreset') : $t('studio.footerOtherPreset') }}</p></form>
             </section>
           </div>
         </template>
 
         <template v-else-if="tab === 'zep'">
-          <section class="page-heading"><div><h1>Zep 连接</h1><p class="page-description">统一保存 Zep 密钥，为同一项目配置备用连接。</p></div><button class="button button-primary" :disabled="!!action" @click="newZep"><Icon name="plus" />添加 Zep 连接</button></section>
-          <section class="surface rotation-card"><div class="rotation-icon"><Icon name="refresh" /></div><div class="rotation-copy"><div><h2>自动切换可用密钥</h2><span class="badge" :class="config.auto_zep ? 'badge-green' : 'badge-neutral'">{{ config.auto_zep ? '已开启' : '已关闭' }}</span></div><p>当前连接不可用时，尝试同组的其他可用密钥，减少手动处理。</p></div><button class="switch" role="switch" :aria-checked="config.auto_zep" aria-label="自动切换 Zep 可用密钥" :class="{ on: config.auto_zep }" :disabled="!!action || !connected" @click="toggleRotation"><span></span></button></section>
-          <div class="config-layout"><section class="config-list-section" aria-labelledby="zep-list-title"><div class="list-heading"><h2 id="zep-list-title">已保存的连接 <span>{{ config.zep.length }}</span></h2><span class="quiet-label">{{ status.zep?.available ?? config.zep.filter(item => item.enabled !== false && item.has_key).length }} 个已启用</span></div><div v-if="initialLoading" class="surface empty-state"><Icon class="spinning" name="loader" /><p>正在读取连接…</p></div><div v-else-if="!config.zep.length" class="surface empty-state tall-empty"><span class="empty-icon"><Icon name="link" /></span><h3>为推演连接长期记忆</h3><p>保存第一条 Zep 连接，再添加同一项目的<br>备用密钥，组成可自动切换的连接组。</p><div class="empty-tip"><Icon name="arrow" />从右侧表单开始</div></div>
-              <article v-for="connection in config.zep" :key="connection.id" class="surface preset-card zep-card" :class="{ selected: connection.id === config.active_zep_id, editing: connection.id === zepForm.id }"><div class="preset-top"><span class="preset-icon"><Icon name="link" /></span><div class="preset-title"><h3>{{ connection.name }}</h3><span>连接组 · {{ connection.group || '独立连接' }}</span></div><span v-if="connection.id === config.active_zep_id" class="badge badge-green"><Icon name="check" />当前使用</span><span v-else-if="connection.enabled === false" class="badge badge-neutral">已停用</span><span v-else class="badge badge-neutral">备用连接</span></div><div class="key-summary"><Icon name="shield" /><span>{{ connection.has_key ? connection.key_hint || '密钥已安全保存' : '尚未保存密钥' }}</span></div><div class="preset-actions"><button class="button button-small" :class="connection.id === config.active_zep_id ? 'button-soft' : 'button-primary'" :disabled="!!action || connection.id === config.active_zep_id || !connection.has_key || connection.enabled === false || status.busy" @click="activateZep(connection)"><Icon :name="action === `activate-zep-${connection.id}` ? 'loader' : connection.id === config.active_zep_id ? 'check' : 'play'" :class="{ spinning: action === `activate-zep-${connection.id}` }" />{{ connection.id === config.active_zep_id ? '正在使用' : action === `activate-zep-${connection.id}` ? '切换中…' : '设为当前' }}</button><div><button class="icon-button" :disabled="!!action" :aria-label="`编辑 ${connection.name}`" title="编辑连接" @click="editZep(connection)"><Icon name="edit" /></button><button class="icon-button danger-icon" :disabled="!!action || status.busy" :aria-label="`删除 ${connection.name}`" title="删除连接" @click="deleteZep(connection)"><Icon name="trash" /></button></div></div></article>
-              <div class="group-explainer"><Icon name="info" /><div><strong>同一个项目，放在同一个连接组</strong><p>备用密钥必须能访问相同的 Zep 项目和图谱。不同账号或项目的密钥，请使用不同组名；它们不能接替已有图谱的连接。</p></div></div>
+          <section class="page-heading"><div><h1>{{ $t('studio.zepTitle') }}</h1><p class="page-description">{{ $t('studio.zepDesc') }}</p></div><button class="button button-primary" :disabled="!!action" @click="newZep"><Icon name="plus" />{{ $t('studio.addZep') }}</button></section>
+          <section class="surface rotation-card"><div class="rotation-icon"><Icon name="refresh" /></div><div class="rotation-copy"><div><h2>{{ $t('studio.autoSwitchTitle') }}</h2><span class="badge" :class="config.auto_zep ? 'badge-green' : 'badge-neutral'">{{ config.auto_zep ? $t('studio.on') : $t('studio.off') }}</span></div><p>{{ $t('studio.autoSwitchDesc') }}</p></div><button class="switch" role="switch" :aria-checked="config.auto_zep" :aria-label="$t('studio.autoSwitchLabel')" :class="{ on: config.auto_zep }" :disabled="!!action || !connected" @click="toggleRotation"><span></span></button></section>
+          <div class="config-layout"><section class="config-list-section" aria-labelledby="zep-list-title"><div class="list-heading"><h2 id="zep-list-title">{{ $t('studio.savedConnections') }} <span>{{ config.zep.length }}</span></h2><span class="quiet-label">{{ $t('studio.enabledCount', { count: status.zep?.available ?? config.zep.filter(item => item.enabled !== false && item.has_key).length }) }}</span></div><div v-if="initialLoading" class="surface empty-state"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingConnections') }}</p></div><div v-else-if="!config.zep.length" class="surface empty-state tall-empty"><span class="empty-icon"><Icon name="link" /></span><h3>{{ $t('studio.zepEmptyTitle') }}</h3><p>{{ $t('studio.zepEmptyLine1') }}<br>{{ $t('studio.zepEmptyLine2') }}</p><div class="empty-tip"><Icon name="arrow" />{{ $t('studio.startFromForm') }}</div></div>
+              <article v-for="connection in config.zep" :key="connection.id" class="surface preset-card zep-card" :class="{ selected: connection.id === config.active_zep_id, editing: connection.id === zepForm.id }"><div class="preset-top"><span class="preset-icon"><Icon name="link" /></span><div class="preset-title"><h3>{{ connection.name }}</h3><span>{{ $t('studio.groupLabel', { group: connection.group || $t('studio.standalone') }) }}</span></div><span v-if="connection.id === config.active_zep_id" class="badge badge-green"><Icon name="check" />{{ $t('studio.inUseNow') }}</span><span v-else-if="connection.enabled === false" class="badge badge-neutral">{{ $t('studio.disabled') }}</span><span v-else class="badge badge-neutral">{{ $t('studio.backupConnection') }}</span></div><div class="key-summary"><Icon name="shield" /><span>{{ connection.has_key ? connection.key_hint || $t('studio.keyStored') : $t('studio.noKey') }}</span></div><div class="preset-actions"><button class="button button-small" :class="connection.id === config.active_zep_id ? 'button-soft' : 'button-primary'" :disabled="!!action || connection.id === config.active_zep_id || !connection.has_key || connection.enabled === false || status.busy" @click="activateZep(connection)"><Icon :name="action === `activate-zep-${connection.id}` ? 'loader' : connection.id === config.active_zep_id ? 'check' : 'play'" :class="{ spinning: action === `activate-zep-${connection.id}` }" />{{ connection.id === config.active_zep_id ? $t('studio.active') : action === `activate-zep-${connection.id}` ? $t('studio.switching') : $t('studio.setCurrent') }}</button><div><button class="icon-button" :disabled="!!action" :aria-label="$t('studio.editNamed', { name: connection.name })" :title="$t('studio.editConnection')" @click="editZep(connection)"><Icon name="edit" /></button><button class="icon-button danger-icon" :disabled="!!action || status.busy" :aria-label="$t('studio.deleteNamed', { name: connection.name })" :title="$t('studio.deleteConnection')" @click="deleteZep(connection)"><Icon name="trash" /></button></div></div></article>
+              <div class="group-explainer"><Icon name="info" /><div><strong>{{ $t('studio.groupTitle') }}</strong><p>{{ $t('studio.groupDesc') }}</p></div></div>
             </section>
-            <section class="surface editor-panel" aria-labelledby="zep-editor-title"><div class="editor-title"><div><span class="section-kicker">{{ zepForm.id ? 'EDIT CONNECTION' : 'NEW CONNECTION' }}</span><h2 id="zep-editor-title">{{ zepForm.id ? '编辑 Zep 连接' : '添加 Zep 连接' }}</h2></div><button v-if="zepForm.id" class="text-button" :disabled="!!action" @click="newZep">新建</button></div><form @submit.prevent="saveZep"><fieldset :disabled="!!action"><div class="form-field"><label for="zep-name">连接名称</label><input id="zep-name" ref="zepNameInput" v-model.trim="zepForm.name" required maxlength="80" placeholder="例如：主项目 · 备用连接" autocomplete="off" /></div><div class="form-field"><label for="zep-group">连接组</label><input id="zep-group" v-model.trim="zepForm.group" maxlength="80" list="studio-zep-groups" placeholder="例如：我的主项目" autocomplete="off" aria-describedby="zep-group-help" /><datalist id="studio-zep-groups"><option v-for="group in zepGroups" :key="group" :value="group" /></datalist><p id="zep-group-help" class="field-help">可留空作为独立账号。能访问同一图谱的密钥填写同一组名，才会在已有推演中互为备用。</p></div><div class="form-field"><label for="zep-key">Zep API Key <span v-if="editingZep?.has_key" class="saved-label">已保存</span></label><div class="input-with-button"><input id="zep-key" v-model.trim="zepForm.key" :type="showZepKey ? 'text' : 'password'" :required="!editingZep?.has_key" :placeholder="editingZep?.has_key ? '留空保留已保存的密钥' : '粘贴你的 Zep API Key'" autocomplete="off" spellcheck="false" /><button class="icon-button" type="button" :aria-label="showZepKey ? '隐藏 Zep 密钥' : '显示 Zep 密钥'" :aria-pressed="showZepKey" @click="showZepKey = !showZepKey"><Icon :name="showZepKey ? 'eye-off' : 'eye'" /></button></div></div><label class="checkbox-label"><input v-model="zepForm.enabled" type="checkbox" /><span>启用此连接<small>停用后不参与自动切换</small></span></label></fieldset><Transition name="feedback" mode="out-in"><div v-if="zepFeedback" :key="zepFeedback.message" class="form-feedback" :class="zepFeedback.type" :role="zepFeedback.type === 'error' ? 'alert' : 'status'"><Icon :name="zepFeedback.type === 'error' ? 'info' : 'check'" /><span>{{ zepFeedback.message }}</span></div></Transition><div class="form-actions"><button class="button button-outline" type="button" :disabled="!!action || !connected" @click="testZep"><Icon :name="action === 'test-zep' ? 'loader' : 'activity'" :class="{ spinning: action === 'test-zep' }" />{{ action === 'test-zep' ? '测试中…' : '测试连接' }}</button><button class="button button-primary" type="submit" :disabled="!!action || !connected"><Icon :name="action === 'save-zep' ? 'loader' : 'check'" :class="{ spinning: action === 'save-zep' }" />{{ action === 'save-zep' ? '保存中…' : '保存连接' }}</button></div><p class="form-footer">连接信息保存在本机，已有密钥不会回显。</p></form></section>
+            <section class="surface editor-panel" aria-labelledby="zep-editor-title"><div class="editor-title"><div><span class="section-kicker">{{ zepForm.id ? 'EDIT CONNECTION' : 'NEW CONNECTION' }}</span><h2 id="zep-editor-title">{{ zepForm.id ? $t('studio.editZep') : $t('studio.addZep') }}</h2></div><button v-if="zepForm.id" class="text-button" :disabled="!!action" @click="newZep">{{ $t('studio.createNew') }}</button></div><form @submit.prevent="saveZep"><fieldset :disabled="!!action"><div class="form-field"><label for="zep-name">{{ $t('studio.connectionName') }}</label><input id="zep-name" ref="zepNameInput" v-model.trim="zepForm.name" required maxlength="80" :placeholder="$t('studio.connectionNameExample')" autocomplete="off" /></div><div class="form-field"><label for="zep-group">{{ $t('studio.group') }}</label><input id="zep-group" v-model.trim="zepForm.group" maxlength="80" list="studio-zep-groups" :placeholder="$t('studio.groupExample')" autocomplete="off" aria-describedby="zep-group-help" /><datalist id="studio-zep-groups"><option v-for="group in zepGroups" :key="group" :value="group" /></datalist><p id="zep-group-help" class="field-help">{{ $t('studio.groupHelp') }}</p></div><div class="form-field"><label for="zep-key">Zep API Key <span v-if="editingZep?.has_key" class="saved-label">{{ $t('studio.saved') }}</span></label><div class="input-with-button"><input id="zep-key" v-model.trim="zepForm.key" :type="showZepKey ? 'text' : 'password'" :required="!editingZep?.has_key" :placeholder="editingZep?.has_key ? $t('studio.keepKey') : $t('studio.pasteZepKey')" autocomplete="off" spellcheck="false" /><button class="icon-button" type="button" :aria-label="showZepKey ? $t('studio.hideZepKey') : $t('studio.showZepKey')" :aria-pressed="showZepKey" @click="showZepKey = !showZepKey"><Icon :name="showZepKey ? 'eye-off' : 'eye'" /></button></div></div><label class="checkbox-label"><input v-model="zepForm.enabled" type="checkbox" /><span>{{ $t('studio.enableConnection') }}<small>{{ $t('studio.disabledNoSwitch') }}</small></span></label></fieldset><Transition name="feedback" mode="out-in"><div v-if="zepFeedback" :key="zepFeedback.message" class="form-feedback" :class="zepFeedback.type" :role="zepFeedback.type === 'error' ? 'alert' : 'status'"><Icon :name="zepFeedback.type === 'error' ? 'info' : 'check'" /><span>{{ zepFeedback.message }}</span></div></Transition><div class="form-actions"><button class="button button-outline" type="button" :disabled="!!action || !connected" @click="testZep"><Icon :name="action === 'test-zep' ? 'loader' : 'activity'" :class="{ spinning: action === 'test-zep' }" />{{ action === 'test-zep' ? $t('studio.testing') : $t('studio.testConnection') }}</button><button class="button button-primary" type="submit" :disabled="!!action || !connected"><Icon :name="action === 'save-zep' ? 'loader' : 'check'" :class="{ spinning: action === 'save-zep' }" />{{ action === 'save-zep' ? $t('studio.saving') : $t('studio.saveConnection') }}</button></div><p class="form-footer">{{ $t('studio.zepFooter') }}</p></form></section>
           </div>
         </template>
 
         <template v-else-if="tab === 'records'">
-          <section class="page-heading"><div><h1>记录与备份</h1><p class="page-description">查看本机推演，创建记录备份，在需要时恢复。</p></div><button class="button button-primary" :disabled="!!action || !connected" @click="createBackup"><Icon :name="action === 'create-backup' ? 'loader' : 'archive'" :class="{ spinning: action === 'create-backup' }" />{{ action === 'create-backup' ? '正在备份…' : '立即备份记录' }}</button></section>
-          <section class="surface records-panel"><div class="section-title"><h2>推演记录 <span class="count-label">{{ records.projects.length }}</span></h2><div class="search-field"><Icon name="search" /><input v-model="recordQuery" type="search" aria-label="搜索推演记录" placeholder="搜索推演名称" /></div></div><div v-if="recordsLoading && !records.projects.length" class="empty-state"><Icon class="spinning" name="loader" /><p>正在读取推演记录…</p></div><div v-else-if="recordsError" class="empty-state"><Icon name="info" /><p>{{ recordsError }}</p><button class="button button-soft" @click="loadRecords">重新读取</button></div><div v-else-if="!filteredProjects.length" class="empty-state"><span class="empty-icon"><Icon :name="recordQuery ? 'search' : 'folder'" /></span><h3>{{ recordQuery ? '没有匹配的推演' : '这里还没有推演记录' }}</h3><p>{{ recordQuery ? '换一个关键词试试。' : '新建推演后，项目与报告会在这里集中管理。' }}</p></div><div v-else class="table-scroll"><table class="records-table"><thead><tr><th scope="col">项目</th><th scope="col">创建时间</th><th scope="col">进度</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="project in filteredProjects" :key="project.project_id"><td><div class="table-project"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><div><strong>{{ project.name || '未命名推演' }}</strong><small>{{ project.report_id ? '已关联报告' : project.simulation_id ? '已关联推演' : '项目材料' }}</small></div></div></td><td>{{ formatDate(project.created_at) }}</td><td><span class="badge badge-neutral">{{ projectStatus(project) }}</span></td><td><button class="text-button" :disabled="!engineReady" @click="openRecord(project)">{{ project.report_id ? '查看报告' : '继续查看' }}<Icon name="arrow" /></button><button v-if="project.previous_report_id && !project.report_id" class="text-button" :disabled="!engineReady" @click="openReport(project.previous_report_id)">查看上一份报告</button></td></tr></tbody></table></div><p v-if="records.projects.length && !engineReady" class="card-bottom-note">请先在工作台启动引擎，再打开已有项目。</p></section>
-          <section class="surface backups-panel"><div class="section-title"><div><h2>记录备份 <span class="count-label">{{ backups.length }}</span></h2><p class="section-subtitle">备份包含推演记录，不包含 API Key。</p></div><button class="text-button" :disabled="backupsLoading" @click="loadBackups"><Icon name="refresh" :class="{ spinning: backupsLoading }" />刷新</button></div><div v-if="backupsLoading && !backups.length" class="empty-state compact"><Icon class="spinning" name="loader" /><p>正在读取备份…</p></div><div v-else-if="backupsError" class="empty-state compact"><Icon name="info" /><p>{{ backupsError }}</p><button class="text-button" @click="loadBackups">重试</button></div><div v-else-if="!backups.length" class="empty-state compact"><span class="empty-icon"><Icon name="archive" /></span><h3>还没有记录备份</h3><p>点击「立即备份记录」，在本机保存当前记录。</p></div><div v-else class="backup-list"><div v-for="backup in backups" :key="backup.name" class="backup-row"><span class="backup-file-icon"><Icon name="archive" /></span><div class="backup-details"><strong :title="backup.name">{{ backup.name }}</strong><small>{{ formatDate(backup.created_at) }} <span>·</span> {{ formatSize(backup.size) }}<template v-if="backup.file_count != null"> <span>·</span> {{ backup.file_count }} 个文件</template></small></div><button class="button button-small button-outline" :disabled="!!action || !connected || status.engine?.state !== 'stopped'" :title="status.engine?.state !== 'stopped' ? '停止引擎后可以恢复记录' : '恢复此备份'" @click="restoreBackup(backup)"><Icon :name="action === `restore-${backup.name}` ? 'loader' : 'refresh'" :class="{ spinning: action === `restore-${backup.name}` }" />{{ action === `restore-${backup.name}` ? '恢复中…' : '恢复' }}</button></div></div><div class="backup-guidance"><Icon name="info" /><div><p>恢复需要先停止推演引擎；恢复前会为当前数据创建回退备份。</p><p>有记录变化时每 15 分钟自动备份，保留最近 20 份自动备份。页面断线可继续查看；程序中断不会自动从中间轮次续跑。</p><p v-if="status.paths?.backups" class="path-note">备份位置 <code>{{ status.paths.backups }}</code></p></div></div></section>
+          <section class="page-heading"><div><h1>{{ $t('studio.recordsTitle') }}</h1><p class="page-description">{{ $t('studio.recordsDesc') }}</p></div><button class="button button-primary" :disabled="!!action || !connected" @click="createBackup"><Icon :name="action === 'create-backup' ? 'loader' : 'archive'" :class="{ spinning: action === 'create-backup' }" />{{ action === 'create-backup' ? $t('studio.backingUp') : $t('studio.backupNow') }}</button></section>
+          <section class="surface records-panel"><div class="section-title"><h2>{{ $t('studio.simulationRecords') }} <span class="count-label">{{ records.projects.length }}</span></h2><div class="search-field"><Icon name="search" /><input v-model="recordQuery" type="search" :aria-label="$t('studio.searchRecords')" :placeholder="$t('studio.searchName')" /></div></div><div v-if="recordsLoading && !records.projects.length" class="empty-state"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingRuns') }}</p></div><div v-else-if="recordsError" class="empty-state"><Icon name="info" /><p>{{ recordsError }}</p><button class="button button-soft" @click="loadRecords">{{ $t('studio.reload') }}</button></div><div v-else-if="!filteredProjects.length" class="empty-state"><span class="empty-icon"><Icon :name="recordQuery ? 'search' : 'folder'" /></span><h3>{{ recordQuery ? $t('studio.noMatch') : $t('studio.noRecords') }}</h3><p>{{ recordQuery ? $t('studio.tryAnother') : $t('studio.noRecordsDesc') }}</p></div><div v-else class="table-scroll"><table class="records-table"><thead><tr><th scope="col">{{ $t('studio.colProject') }}</th><th scope="col">{{ $t('studio.colCreated') }}</th><th scope="col">{{ $t('studio.colProgress') }}</th><th scope="col"><span class="sr-only">{{ $t('studio.colActions') }}</span></th></tr></thead><tbody><tr v-for="project in filteredProjects" :key="project.project_id"><td><div class="table-project"><span class="record-icon"><Icon :name="project.report_id ? 'file' : 'folder'" /></span><div><strong>{{ project.name || $t('studio.untitled') }}</strong><small>{{ project.report_id ? $t('studio.hasReport') : project.simulation_id ? $t('studio.hasSimulation') : $t('studio.projectMaterials') }}</small></div></div></td><td>{{ formatDate(project.created_at) }}</td><td><span class="badge badge-neutral">{{ projectStatus(project) }}</span></td><td><button class="text-button" :disabled="!engineReady" @click="openRecord(project)">{{ project.report_id ? $t('studio.viewReport') : $t('studio.continueView') }}<Icon name="arrow" /></button><button v-if="project.previous_report_id && !project.report_id" class="text-button" :disabled="!engineReady" @click="openReport(project.previous_report_id)">{{ $t('studio.previousReport') }}</button></td></tr></tbody></table></div><p v-if="records.projects.length && !engineReady" class="card-bottom-note">{{ $t('studio.startEngineFirst') }}</p></section>
+          <section class="surface backups-panel"><div class="section-title"><div><h2>{{ $t('studio.recordBackups') }} <span class="count-label">{{ backups.length }}</span></h2><p class="section-subtitle">{{ $t('studio.backupContents') }}</p></div><button class="text-button" :disabled="backupsLoading" @click="loadBackups"><Icon name="refresh" :class="{ spinning: backupsLoading }" />{{ $t('studio.refresh') }}</button></div><div v-if="backupsLoading && !backups.length" class="empty-state compact"><Icon class="spinning" name="loader" /><p>{{ $t('studio.readingBackups') }}</p></div><div v-else-if="backupsError" class="empty-state compact"><Icon name="info" /><p>{{ backupsError }}</p><button class="text-button" @click="loadBackups">{{ $t('common.retry') }}</button></div><div v-else-if="!backups.length" class="empty-state compact"><span class="empty-icon"><Icon name="archive" /></span><h3>{{ $t('studio.noBackups') }}</h3><p>{{ $t('studio.noBackupsDesc') }}</p></div><div v-else class="backup-list"><div v-for="backup in backups" :key="backup.name" class="backup-row"><span class="backup-file-icon"><Icon name="archive" /></span><div class="backup-details"><strong :title="backup.name">{{ backup.name }}</strong><small>{{ formatDate(backup.created_at) }} <span>·</span> {{ formatSize(backup.size) }}<template v-if="backup.file_count != null"> <span>·</span> {{ $t('studio.fileCount', { count: backup.file_count }) }}</template></small></div><button class="button button-small button-outline" :disabled="!!action || !connected || status.engine?.state !== 'stopped'" :title="status.engine?.state !== 'stopped' ? $t('studio.stopToRestore') : $t('studio.restoreThis')" @click="restoreBackup(backup)"><Icon :name="action === `restore-${backup.name}` ? 'loader' : 'refresh'" :class="{ spinning: action === `restore-${backup.name}` }" />{{ action === `restore-${backup.name}` ? $t('studio.restoring') : $t('studio.restore') }}</button></div></div><div class="backup-guidance"><Icon name="info" /><div><p>{{ $t('studio.restoreNote') }}</p><p>{{ $t('studio.autoBackupNote') }}</p><p v-if="status.paths?.backups" class="path-note">{{ $t('studio.backupLocation') }} <code>{{ status.paths.backups }}</code></p></div></div></section>
         </template>
 
         </div>
         </Transition>
 
-        <footer class="workspace-footer"><span>MiroFish Studio</span><span>配置与记录保存在本机</span><span class="footer-local"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span> 本地工作空间</span></footer>
+        <footer class="workspace-footer"><span>MiroFish Studio</span><span>{{ $t('studio.footerLocal') }}</span><span class="footer-local"><span class="status-dot" :class="connected ? 'good' : 'muted'"></span> {{ $t('studio.localWorkspace') }}</span></footer>
       </div>
     </main>
   </div>
@@ -128,20 +128,24 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { studioApi } from '../api/studio'
+import { localize } from '../i18n'
+import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import Icon from '../components/studio/StudioIcon.vue'
 
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const navigation = [
-  { id: 'dashboard', name: '工作台', icon: 'grid' },
-  { id: 'models', name: '模型预设', icon: 'cpu' },
-  { id: 'zep', name: 'Zep 连接', icon: 'link' },
-  { id: 'records', name: '记录与备份', icon: 'archive' }
-]
-const validTab = value => navigation.some(item => item.id === value) ? value : 'dashboard'
+const navigation = computed(() => [
+  { id: 'dashboard', name: t('studio.dashboardTitle'), icon: 'grid' },
+  { id: 'models', name: t('studio.modelsTitle'), icon: 'cpu' },
+  { id: 'zep', name: t('studio.zepTitle'), icon: 'link' },
+  { id: 'records', name: t('studio.recordsTitle'), icon: 'archive' }
+])
+const validTab = value => navigation.value.some(item => item.id === value) ? value : 'dashboard'
 const tab = ref(validTab(route.query.tab))
-const currentNavigation = computed(() => navigation.find(item => item.id === tab.value))
+const currentNavigation = computed(() => navigation.value.find(item => item.id === tab.value))
 const config = reactive({ version: '', active_model_id: null, active_zep_id: null, auto_zep: false, models: [], zep: [], presets: [] })
 const status = reactive({ version: '', engine: { state: 'stopped', healthy: false }, counts: {}, zep: {}, paths: {}, busy: false })
 const records = reactive({ projects: [], simulations: [], reports: [] })
@@ -155,7 +159,7 @@ const refreshing = ref(false)
 const recordsLoading = ref(false)
 const backupsLoading = ref(false)
 const logsLoading = ref(false)
-const connectionError = ref('请确认本地工作台程序正在运行，页面会自动尝试重新连接。')
+const connectionError = ref('')
 const recordsError = ref('')
 const backupsError = ref('')
 const logsError = ref('')
@@ -193,14 +197,14 @@ const zepReady = computed(() => Boolean(activeZep.value?.has_key && activeZep.va
 const engineReady = computed(() => status.engine?.state === 'running' && status.engine?.healthy)
 const configurationReady = computed(() => status.engine?.configuration_synced !== false)
 const canCreate = computed(() => connected.value && engineReady.value && configurationReady.value && modelReady.value && zepReady.value)
-const engineLabel = computed(() => initialLoading.value ? '读取中' : !connected.value ? '状态未知' : ({ running: status.engine?.healthy ? '运行中' : '检查中', stopped: '已停止', starting: '启动中', error: '启动异常' }[status.engine?.state] || '状态未知'))
+const engineLabel = computed(() => initialLoading.value ? t('studio.reading') : !connected.value ? t('studio.unknownState') : ({ running: status.engine?.healthy ? t('studio.running') : t('studio.checking'), stopped: t('studio.stoppedState'), starting: t('studio.startingState'), error: t('studio.startError') }[status.engine?.state] || t('studio.unknownState')))
 const engineBadgeClass = computed(() => engineReady.value ? 'badge-green' : status.engine?.state === 'error' ? 'badge-red' : 'badge-neutral')
-const primaryActionLabel = computed(() => !modelReady.value ? '配置 AI 模型' : !zepReady.value ? '配置 Zep 连接' : !engineReady.value ? action.value === 'engine-start' ? '正在启动…' : '启动推演引擎' : !configurationReady.value ? '重启并确认配置' : '新建推演')
+const primaryActionLabel = computed(() => !modelReady.value ? t('studio.configureModel') : !zepReady.value ? t('studio.configureZep') : !engineReady.value ? action.value === 'engine-start' ? t('studio.starting') : t('studio.startSimulationEngine') : !configurationReady.value ? t('studio.restartToApply') : t('studio.newSimulation'))
 const primaryActionIcon = computed(() => !modelReady.value ? 'cpu' : !zepReady.value ? 'link' : !engineReady.value ? 'power' : 'plus')
 const metrics = computed(() => [
-  { name: '探索项目', icon: 'folder', value: status.counts?.projects ?? records.projects.length },
-  { name: '推演记录', icon: 'activity', value: status.counts?.simulations ?? records.simulations.length },
-  { name: '结果报告', icon: 'file', value: status.counts?.reports ?? records.reports.length }
+  { name: t('studio.metricProjects'), icon: 'folder', value: status.counts?.projects ?? records.projects.length },
+  { name: t('studio.simulationRecords'), icon: 'activity', value: status.counts?.simulations ?? records.simulations.length },
+  { name: t('studio.metricReports'), icon: 'file', value: status.counts?.reports ?? records.reports.length }
 ])
 const sortedProjects = computed(() => [...records.projects].sort((a, b) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0)))
 const recentProjects = computed(() => sortedProjects.value.slice(0, 4))
@@ -233,11 +237,11 @@ async function refreshCore() {
   if (disposed || generation !== coreGeneration) return
   if (results[0].status === 'fulfilled') {
     const data = results[0].value || {}
-    Object.assign(config, data, { models: Array.isArray(data.models) ? data.models : [], zep: Array.isArray(data.zep) ? data.zep : [], presets: Array.isArray(data.presets) ? data.presets : [] })
+    Object.assign(config, data, { models: Array.isArray(data.models) ? data.models : [], zep: Array.isArray(data.zep) ? data.zep : [], presets: (Array.isArray(data.presets) ? data.presets : []).map(item => ({ ...item, name: localize(item.name) })) })
   }
   if (results[1].status === 'fulfilled') { Object.assign(status, results[1].value || {}); hasStatus.value = true }
   connected.value = results.every(item => item.status === 'fulfilled')
-  if (!connected.value) connectionError.value = results.find(item => item.status === 'rejected')?.reason?.message || '暂时无法读取本地服务状态。'
+  if (!connected.value) connectionError.value = results.find(item => item.status === 'rejected')?.reason?.message || t('studio.statusUnreadable')
 }
 
 async function loadRecords() {
@@ -307,7 +311,7 @@ async function runAction(name, task, message) {
 }
 
 function primaryAction() {
-  if (!connected.value) { notify('请先恢复与本地工作台的连接。', 'error'); return }
+  if (!connected.value) { notify(t('studio.restoreConnectionFirst'), 'error'); return }
   if (!modelReady.value) setTab('models')
   else if (!zepReady.value) setTab('zep')
   else if (!engineReady.value) engineAction('start')
@@ -321,16 +325,16 @@ function openNew() {
 }
 
 async function engineAction(command) {
-  if (command !== 'start' && status.engine?.interview_count && !window.confirm('仍有已完成推演的采访环境。停止或重启会关闭这些环境，已保存的推演和采访记录会保留。确定继续？')) return
+  if (command !== 'start' && status.engine?.interview_count && !window.confirm(t('studio.confirmEngineInterrupt'))) return
   await runAction(`engine-${command}`, async () => {
     const result = await studioApi.engine(command, lifetime.signal)
     await refreshCore()
     return result
-  }, { start: '引擎启动请求已完成，运行状态已更新。', stop: '推演引擎已停止。', restart: '推演引擎已重启。' }[command])
+  }, { start: t('studio.engineStarted'), stop: t('studio.engineStopped'), restart: t('studio.engineRestarted') }[command])
 }
 
 async function quitStudio() {
-  if (!window.confirm('退出会停止推演引擎并关闭采访环境，保留全部记录与配置。确定退出工作台？')) return
+  if (!window.confirm(t('studio.confirmQuit'))) return
   await runAction('quit', async () => {
     await studioApi.quit(lifetime.signal)
     closedByUser.value = true
@@ -372,9 +376,9 @@ function validateModel(requireModel = true) {
   try {
     const url = new URL(modelForm.base_url)
     if (!['https:', 'http:'].includes(url.protocol)) throw new Error()
-  } catch { modelFeedback.value = { type: 'error', message: '请填写完整的服务地址，以 https:// 或 http:// 开头。' }; return false }
-  if (!modelForm.key && !editingModel.value?.has_key && !isLocalEndpoint(modelForm.base_url)) { modelFeedback.value = { type: 'error', message: '请先填写 API Key。' }; return false }
-  if (requireModel && !modelForm.model.trim()) { modelFeedback.value = { type: 'error', message: '请先获取模型列表，或手动填写模型名称。' }; return false }
+  } catch { modelFeedback.value = { type: 'error', message: t('studio.needFullUrl') }; return false }
+  if (!modelForm.key && !editingModel.value?.has_key && !isLocalEndpoint(modelForm.base_url)) { modelFeedback.value = { type: 'error', message: t('studio.needApiKey') }; return false }
+  if (requireModel && !modelForm.model.trim()) { modelFeedback.value = { type: 'error', message: t('studio.needModel') }; return false }
   return true
 }
 
@@ -383,8 +387,8 @@ async function discoverModels() {
   await runAction('discover-models', async () => {
     const data = await studioApi.discoverModels(modelPayload(), lifetime.signal)
     discoveredModels.value = [...new Set((data?.models || []).filter(item => typeof item === 'string'))].sort()
-    modelFeedback.value = { type: discoveredModels.value.length ? 'success' : 'info', message: data?.message || (discoveredModels.value.length ? `已获取 ${discoveredModels.value.length} 个模型，请在模型名称中选择。` : '服务没有返回模型列表，请手动填写模型名称。') }
-    if (!modelForm.model && discoveredModels.value.length === 1) { modelForm.model = discoveredModels.value[0]; await nextTick(); modelFeedback.value = { type: 'success', message: '已获取并填入唯一可用的模型，你可以继续测试连接。' } }
+    modelFeedback.value = { type: discoveredModels.value.length ? 'success' : 'info', message: data?.message || (discoveredModels.value.length ? t('studio.modelsFetched', { count: discoveredModels.value.length }) : t('studio.noModelList')) }
+    if (!modelForm.model && discoveredModels.value.length === 1) { modelForm.model = discoveredModels.value[0]; await nextTick(); modelFeedback.value = { type: 'success', message: t('studio.onlyModelFilled') } }
   })
 }
 
@@ -392,13 +396,13 @@ async function testModel() {
   if (!validateModel()) return
   await runAction('test-model', async () => {
     const data = await studioApi.testModel(modelPayload(), lifetime.signal)
-    modelFeedback.value = { type: data?.ok === false ? 'error' : 'success', message: `${data?.message || (data?.ok === false ? '连接测试未通过。' : '连接正常，模型可以响应。')}${data?.latency_ms != null ? ` · ${formatLatency(data.latency_ms)}` : ''}` }
+    modelFeedback.value = { type: data?.ok === false ? 'error' : 'success', message: `${data?.message || (data?.ok === false ? t('studio.testFailed') : t('studio.modelOk'))}${data?.latency_ms != null ? ` · ${formatLatency(data.latency_ms)}` : ''}` }
   })
 }
 
 async function saveModel() {
   if (!validateModel()) return
-  if (!modelForm.name.trim()) { modelFeedback.value = { type: 'error', message: '请为这套预设起一个名称。' }; return }
+  if (!modelForm.name.trim()) { modelFeedback.value = { type: 'error', message: t('studio.needPresetName') }; return }
   await runAction('save-model', async () => {
     const previousIds = new Set(config.models.map(item => item.id))
     const data = await studioApi.saveModel(modelPayload(), lifetime.signal)
@@ -407,18 +411,18 @@ async function saveModel() {
     const saved = config.models.find(item => item.id === (modelForm.id || data?.id || data?.model?.id)) || config.models.find(item => !previousIds.has(item.id) && item.name === modelForm.name && item.base_url === modelForm.base_url && item.model === modelForm.model)
     if (saved) modelForm.id = saved.id
     await nextTick()
-    modelFeedback.value = { type: 'success', message: saved?.id !== config.active_model_id ? '预设已保存。点击对应卡片的「设为当前」即可使用。' : previousIds.has(saved?.id) ? '当前预设已更新，新任务将使用更新后的配置。' : '预设已保存，并设为当前模型。' }
+    modelFeedback.value = { type: 'success', message: saved?.id !== config.active_model_id ? t('studio.presetSavedInactive') : previousIds.has(saved?.id) ? t('studio.presetUpdated') : t('studio.presetSavedActive') }
     return data
-  }, '模型预设已保存。')
+  }, t('studio.presetSaved'))
 }
 
 async function activateModel(model) {
-  await runAction(`activate-model-${model.id}`, async () => { const data = await studioApi.activateModel(model.id, lifetime.signal); await refreshCore(); return data }, `当前模型已切换为「${model.name}」。`)
+  await runAction(`activate-model-${model.id}`, async () => { const data = await studioApi.activateModel(model.id, lifetime.signal); await refreshCore(); return data }, t('studio.modelSwitched', { name: model.name }))
 }
 
 async function deleteModel(model) {
-  if (!window.confirm(`删除模型预设「${model.name}」？\n该预设保存的密钥也会删除，已有推演记录会保留。`)) return
-  await runAction(`delete-model-${model.id}`, async () => { const data = await studioApi.removeModel(model.id, lifetime.signal); if (modelForm.id === model.id) newModel(); await refreshCore(); return data }, '模型预设已删除。')
+  if (!window.confirm(t('studio.confirmDeleteModel', { name: model.name }))) return
+  await runAction(`delete-model-${model.id}`, async () => { const data = await studioApi.removeModel(model.id, lifetime.signal); if (modelForm.id === model.id) newModel(); await refreshCore(); return data }, t('studio.modelDeleted'))
 }
 
 function newZep() {
@@ -436,7 +440,7 @@ function zepPayload() {
 }
 
 function validateZep() {
-  if (!zepForm.key && !editingZep.value?.has_key) { zepFeedback.value = { type: 'error', message: '请先填写 Zep API Key。' }; return false }
+  if (!zepForm.key && !editingZep.value?.has_key) { zepFeedback.value = { type: 'error', message: t('studio.needZepKey') }; return false }
   return true
 }
 
@@ -444,13 +448,13 @@ async function testZep() {
   if (!validateZep()) return
   await runAction('test-zep', async () => {
     const data = await studioApi.testZep(zepPayload(), lifetime.signal)
-    zepFeedback.value = { type: data?.ok === false ? 'error' : 'success', message: `${data?.message || (data?.ok === false ? '连接测试未通过。' : 'Zep 连接正常。')}${data?.latency_ms != null ? ` · ${formatLatency(data.latency_ms)}` : ''}` }
+    zepFeedback.value = { type: data?.ok === false ? 'error' : 'success', message: `${data?.message || (data?.ok === false ? t('studio.testFailed') : t('studio.zepOk'))}${data?.latency_ms != null ? ` · ${formatLatency(data.latency_ms)}` : ''}` }
   })
 }
 
 async function saveZep() {
   if (!validateZep()) return
-  if (!zepForm.name.trim()) { zepFeedback.value = { type: 'error', message: '请填写连接名称。' }; return }
+  if (!zepForm.name.trim()) { zepFeedback.value = { type: 'error', message: t('studio.needConnectionName') }; return }
   await runAction('save-zep', async () => {
     const previousIds = new Set(config.zep.map(item => item.id))
     const data = await studioApi.saveZep(zepPayload(), lifetime.signal)
@@ -459,39 +463,39 @@ async function saveZep() {
     const saved = config.zep.find(item => item.id === (zepForm.id || data?.id || data?.connection?.id)) || config.zep.find(item => !previousIds.has(item.id) && item.name === zepForm.name && item.group === zepForm.group)
     if (saved) zepForm.id = saved.id
     await nextTick()
-    zepFeedback.value = { type: 'success', message: saved?.id !== config.active_zep_id ? 'Zep 连接已保存，可在连接卡片设为当前使用。' : previousIds.has(saved?.id) ? '当前 Zep 连接已更新。' : 'Zep 连接已保存，并设为当前连接。' }
+    zepFeedback.value = { type: 'success', message: saved?.id !== config.active_zep_id ? t('studio.zepSavedInactive') : previousIds.has(saved?.id) ? t('studio.zepUpdated') : t('studio.zepSavedActive') }
     return data
-  }, 'Zep 连接已保存。')
+  }, t('studio.zepSaved'))
 }
 
 async function activateZep(connection) {
-  await runAction(`activate-zep-${connection.id}`, async () => { const data = await studioApi.activateZep(connection.id, lifetime.signal); await refreshCore(); return data }, `当前 Zep 连接已切换为「${connection.name}」。`)
+  await runAction(`activate-zep-${connection.id}`, async () => { const data = await studioApi.activateZep(connection.id, lifetime.signal); await refreshCore(); return data }, t('studio.zepSwitched', { name: connection.name }))
 }
 
 async function deleteZep(connection) {
-  if (!window.confirm(`删除 Zep 连接「${connection.name}」？\n该密钥将从本机配置移除；Zep 上的图谱不会被删除。`)) return
-  await runAction(`delete-zep-${connection.id}`, async () => { const data = await studioApi.removeZep(connection.id, lifetime.signal); if (zepForm.id === connection.id) newZep(); await refreshCore(); return data }, 'Zep 连接已删除。')
+  if (!window.confirm(t('studio.confirmDeleteZep', { name: connection.name }))) return
+  await runAction(`delete-zep-${connection.id}`, async () => { const data = await studioApi.removeZep(connection.id, lifetime.signal); if (zepForm.id === connection.id) newZep(); await refreshCore(); return data }, t('studio.zepDeleted'))
 }
 
 async function toggleRotation() {
   const next = !config.auto_zep
-  await runAction('rotation', async () => { const data = await studioApi.saveSettings({ auto_zep: next }, lifetime.signal); await refreshCore(); return data }, next ? '已开启同组 Zep 密钥自动切换。' : '已关闭 Zep 密钥自动切换。')
+  await runAction('rotation', async () => { const data = await studioApi.saveSettings({ auto_zep: next }, lifetime.signal); await refreshCore(); return data }, next ? t('studio.rotationEnabled') : t('studio.rotationDisabled'))
 }
 
 async function createBackup() {
-  await runAction('create-backup', async () => { const data = await studioApi.createBackup(lifetime.signal); await loadBackups(); return data }, '记录备份已创建，并已保存到本机备份目录。')
+  await runAction('create-backup', async () => { const data = await studioApi.createBackup(lifetime.signal); await loadBackups(); return data }, t('studio.backupCreated'))
 }
 
 async function restoreBackup(backup) {
-  if (!window.confirm(`恢复备份「${backup.name}」？\n当前记录将被备份中的记录替换。恢复前会创建当前数据的回退备份。`)) return
+  if (!window.confirm(t('studio.confirmRestore', { name: backup.name }))) return
   await runAction(`restore-${backup.name}`, async () => {
     const data = await studioApi.restoreBackup(backup.name, lifetime.signal)
     await Promise.allSettled([refreshCore(), loadRecords(), loadBackups()])
     const notes = Array.isArray(data?.restore_notes) ? data.restore_notes.filter(item => typeof item === 'string') : typeof data?.restore_notes === 'string' ? [data.restore_notes] : []
     const missing = data?.missing_zep_profile_ids?.length || 0
-    if (missing) notes.push(`有 ${missing} 条 Zep 连接尚未配置。请补充对应项目的连接后再使用相关图谱。`)
-    return { ...data, persistent_notice: notes.length > 0, message: [data?.message || '记录已恢复。启动引擎后可以查看。', ...notes].join('\n') }
-  }, '记录已恢复。启动引擎后可以查看。')
+    if (missing) notes.push(t('studio.missingZep', { count: missing }))
+    return { ...data, persistent_notice: notes.length > 0, message: [data?.message || t('studio.restored'), ...notes].join('\n') }
+  }, t('studio.restored'))
 }
 
 function openRecord(project) {
@@ -506,19 +510,19 @@ function openRecord(project) {
 
 function openReport(reportId) { if (engineReady.value) router.push(`/report/${encodeURIComponent(reportId)}`) }
 
-function endpointLabel(value) { try { return new URL(value).host } catch { return value || '自定义服务' } }
-function formatDate(value) { if (!value) return '时间未知'; const date = new Date(value); return Number.isNaN(date.getTime()) ? '时间未知' : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) }
-function formatSize(value) { const bytes = Number(value); if (!Number.isFinite(bytes)) return '大小未知'; if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`; return `${(bytes / 1024 ** 3).toFixed(1)} GB` }
-function formatUptime(value) { const minutes = Math.floor(Number(value) / 60); if (minutes < 1) return '不足 1 分钟'; if (minutes < 60) return `${minutes} 分钟`; return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟` }
-function formatLatency(value) { return Number(value) >= 1000 ? `${(Number(value) / 1000).toFixed(1)} 秒` : `${Math.round(Number(value))} 毫秒` }
+function endpointLabel(value) { try { return new URL(value).host } catch { return value || t('studio.customService') } }
+function formatDate(value) { if (!value) return t('studio.unknownTime'); const date = new Date(value); return Number.isNaN(date.getTime()) ? t('studio.unknownTime') : new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) }
+function formatSize(value) { const bytes = Number(value); if (!Number.isFinite(bytes)) return t('studio.unknownSize'); if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`; return `${(bytes / 1024 ** 3).toFixed(1)} GB` }
+function formatUptime(value) { const minutes = Math.floor(Number(value) / 60); if (minutes < 1) return t('studio.underMinute'); if (minutes < 60) return t('studio.uptimeMinutes', { minutes }); return t('studio.uptimeHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 }) }
+function formatLatency(value) { return Number(value) >= 1000 ? t('studio.latencySeconds', { value: (Number(value) / 1000).toFixed(1) }) : t('studio.latencyMs', { value: Math.round(Number(value)) }) }
 // 出错停下的推演不写成「已停止」，那是用户自己停的
 function projectStatus(project) {
   const run = records.simulations.find(item => item.simulation_id === project.simulation_id)
-  if (!project.report_status && run?.status === 'stopped' && run.error) return '提前结束'
-  if (['pending', 'planning', 'generating'].includes(project.report_status)) return '生成报告中'
+  if (!project.report_status && run?.status === 'stopped' && run.error) return t('studio.endedEarly')
+  if (['pending', 'planning', 'generating'].includes(project.report_status)) return t('studio.generatingReport')
   return recordStatus(project.report_status || project.simulation_status || project.status)
 }
-function recordStatus(value) { return ({ created: '已创建', pending: '等待开始', init: '已创建', initialized: '已创建', uploaded: '材料已上传', ontology_generated: '本体已生成', graph_building: '构建图谱中', graph_completed: '图谱已就绪', preparing: '准备中', ready: '已就绪', starting: '推演中', running: '推演中', paused: '推演中', stopping: '正在整理图谱', completed: '已完成', stopped: '已停止', failed: '需要处理', error: '需要处理', reporting: '生成报告中', report_completed: '报告已生成' })[value] || value || '已保存' }
+function recordStatus(value) { return ({ created: t('studio.statusCreated'), pending: t('studio.statusPending'), init: t('studio.statusCreated'), initialized: t('studio.statusCreated'), uploaded: t('studio.statusUploaded'), ontology_generated: t('studio.statusOntology'), graph_building: t('studio.statusBuilding'), graph_completed: t('studio.statusGraphReady'), preparing: t('studio.statusPreparing'), ready: t('studio.ready'), starting: t('studio.statusSimulating'), running: t('studio.statusSimulating'), paused: t('studio.statusSimulating'), stopping: t('studio.statusFinishing'), completed: t('studio.statusCompleted'), stopped: t('studio.stoppedState'), failed: t('studio.statusAttention'), error: t('studio.statusAttention'), reporting: t('studio.generatingReport'), report_completed: t('studio.statusReportDone') })[value] || value || t('studio.saved') }
 
 onMounted(async () => { await refreshAll(); if (!disposed) pollTimer = window.setTimeout(poll, 5000) })
 onBeforeUnmount(() => { disposed = true; lifetime.abort(); window.clearTimeout(pollTimer); window.clearTimeout(noticeTimer); modelForm.key = ''; zepForm.key = '' })

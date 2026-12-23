@@ -16,22 +16,24 @@
 <body>
 <div class="titlebar">MiroFish Studio</div>
 <main>
-  <aside><div class="logo"><img src="resources/mirofish-logo.png" width="48" height="48" alt="MiroFish" /></div><h2>MiroFish<span>STUDIO · 2.1.0</span></h2><ul class="features"><li>模型预设，快速切换</li><li>Zep 连接，自动轮换</li><li>推演记录，备份与恢复</li></ul><div class="local">本地运行 · 自由配置</div></aside>
-  <section class="content"><span class="eyebrow">WELCOME TO MIROFISH</span><h1>连接你的工作区</h1><p>选择已有的 MiroFish Studio 文件夹，即可继续使用你的模型配置与推演记录。</p>
-  <div class="hint"><span>工作目录</span><span id="path" class="path">正在检查…</span></div>
-  <div class="actions"><button class="secondary" id="choose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7V5h7l2 2h9v13H3Z"/></svg>选择文件夹</button><button class="primary" id="continue" disabled><span class="progress-dot"></span><span id="continue-label">打开工作台</span></button></div>
+  <aside><div class="logo"><img src="resources/mirofish-logo.png" width="48" height="48" alt="MiroFish" /></div><h2>MiroFish<span>STUDIO · 2.1.0</span></h2><ul class="features"><li data-en="Model presets you can switch quickly">模型预设，快速切换</li><li data-en="Zep connections that rotate automatically">Zep 连接，自动轮换</li><li data-en="Simulation records, backups and restore">推演记录，备份与恢复</li></ul><div class="local" data-en="Runs locally · yours to configure">本地运行 · 自由配置</div></aside>
+  <section class="content"><span class="eyebrow">WELCOME TO MIROFISH</span><h1 data-en="Connect your workspace">连接你的工作区</h1><p data-en="Choose an existing MiroFish Studio folder to go on with your models and simulation records.">选择已有的 MiroFish Studio 文件夹，即可继续使用你的模型配置与推演记录。</p>
+  <div class="hint"><span data-en="Folder">工作目录</span><span id="path" class="path" data-en="Checking…">正在检查…</span></div>
+  <div class="actions"><button class="secondary" id="choose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7V5h7l2 2h9v13H3Z"/></svg><span data-en="Choose a folder">选择文件夹</span></button><button class="primary" id="continue" disabled><span class="progress-dot"></span><span id="continue-label" data-en="Open the workbench">打开工作台</span></button></div>
   <div id="status" role="status" aria-live="polite"></div>
-  <div class="detail">第一次使用？全量安装版已包含所需环境，安装后即可配置连接。</div>
-  <details><summary>如何选择正确的目录？</summary><p>选择包含 <code>local_studio</code> 和 <code>backend</code> 的 MiroFish Studio 文件夹，并确保其 Python 运行环境可用。</p></details>
+  <div class="detail" data-en="New here? The full edition brings everything it needs; install it, then set up your connections.">第一次使用？全量安装版已包含所需环境，安装后即可配置连接。</div>
+  <details><summary data-en="Which folder is the right one?">如何选择正确的目录？</summary><p data-en="Choose the MiroFish Studio folder that contains local_studio and backend, with a working Python environment.">选择包含 <code>local_studio</code> 和 <code>backend</code> 的 MiroFish Studio 文件夹，并确保其 Python 运行环境可用。</p></details>
   </section>
 </main>
 <script>
   const path = document.querySelector('#path'), status = document.querySelector('#status'), go = document.querySelector('#continue'), choose = document.querySelector('#choose'), label = document.querySelector('#continue-label');
-  let root = '';
+  let root = '', language = 'zh';
+  const say = (chinese, english) => language === 'en' ? english : chinese;
+  const translate = () => { if (language !== 'en') return; document.documentElement.lang = 'en'; document.title = 'MiroFish Studio · Connect your workspace'; document.querySelectorAll('[data-en]').forEach(item => { item.textContent = item.dataset.en; }); };
   const feedback = (message, progress = false) => { status.textContent = message; status.dataset.kind = progress ? 'progress' : 'error'; };
-  const render = async () => { try { const s = await window.mirofishDesktop.getStatus(); root = s.root || ''; path.textContent = root || '尚未选择工作目录'; go.disabled = !s.ready; } catch { feedback('暂时无法读取工作区，请重新打开软件。'); } };
-  choose.onclick = async () => { feedback(''); try { const result = await window.mirofishDesktop.chooseRoot(); if (result?.root) { root = result.root; path.textContent = root; go.disabled = !result.ready; if (!result.ready) feedback('这个文件夹还不是可用的 MiroFish Studio 工作区，请重新选择。'); } else if (result?.error) feedback(result.error); } catch { feedback('无法打开目录选择窗口，请重试。'); } };
-  go.onclick = async () => { go.disabled = true; choose.disabled = true; go.classList.add('busy'); label.textContent = '正在连接'; feedback('正在启动本地工作台，请稍候…', true); try { const result = await window.mirofishDesktop.setRoot(root); if (result?.ok) feedback('连接成功，正在打开工作台…', true); else { feedback(result?.error || '工作区暂时无法使用，请重新选择。'); go.disabled = false; } } catch { feedback('连接失败，请重试或重新选择目录。'); go.disabled = false; } finally { choose.disabled = false; go.classList.remove('busy'); label.textContent = '打开工作台'; } };
+  const render = async () => { try { const s = await window.mirofishDesktop.getStatus(); language = s.language; translate(); root = s.root || ''; path.textContent = root || say('尚未选择工作目录', 'No folder chosen yet'); go.disabled = !s.ready; } catch { feedback(say('暂时无法读取工作区，请重新打开软件。', 'The workspace cannot be read right now. Please open the app again.')); } };
+  choose.onclick = async () => { feedback(''); try { const result = await window.mirofishDesktop.chooseRoot(); if (result?.root) { root = result.root; path.textContent = root; go.disabled = !result.ready; if (!result.ready) feedback(say('这个文件夹还不是可用的 MiroFish Studio 工作区，请重新选择。', 'This folder is not a usable MiroFish Studio workspace. Please choose another one.')); } else if (result?.error) feedback(result.error); } catch { feedback(say('无法打开目录选择窗口，请重试。', 'The folder window could not be opened. Please try again.')); } };
+  go.onclick = async () => { go.disabled = true; choose.disabled = true; go.classList.add('busy'); label.textContent = say('正在连接', 'Connecting'); feedback(say('正在启动本地工作台，请稍候…', 'Starting the local workbench, please wait…'), true); try { const result = await window.mirofishDesktop.setRoot(root); if (result?.ok) feedback(say('连接成功，正在打开工作台…', 'Connected. Opening the workbench…'), true); else { feedback(result?.error || say('工作区暂时无法使用，请重新选择。', 'The workspace cannot be used right now. Please choose another one.')); go.disabled = false; } } catch { feedback(say('连接失败，请重试或重新选择目录。', 'Could not connect. Try again or choose another folder.')); go.disabled = false; } finally { choose.disabled = false; go.classList.remove('busy'); label.textContent = say('打开工作台', 'Open the workbench'); } };
   render();
 </script>
 </body>

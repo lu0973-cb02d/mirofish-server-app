@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { App as CapApp } from '@capacitor/app'
-import { alerts, setAuthLostHandler } from './api.js'
+import { alerts, session, setAuthLostHandler } from './api.js'
 import { ui, toast } from './ui.js'
 import TabBar from './components/TabBar.vue'
 
@@ -37,7 +37,10 @@ function answer(v) { const c = ui.confirm; ui.confirm = null; c?.resolve(v && c.
   <div class="shell">
     <router-view v-slot="{ Component, route }">
       <transition :name="transition">
-        <component :is="Component" :key="route.path" />
+        <!-- 新建页切走再回来还是同一个：选好的文件、正在分析的进度都在。退出登录就丢掉 -->
+        <keep-alive :include="session.token ? ['NewSim'] : []">
+          <component :is="Component" :key="route.path" />
+        </keep-alive>
       </transition>
     </router-view>
 

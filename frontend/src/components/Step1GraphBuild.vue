@@ -6,43 +6,43 @@
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">01</span>
-            <span class="step-title">理解背景材料</span>
+            <span class="step-title">{{ $t('step1.understandMaterials') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="ontologyReady || currentPhase > 0" class="badge success">分析完成</span>
-            <span v-else-if="taskError" class="badge failure">分析未完成</span>
-            <span v-else-if="connectionWarning" class="badge paused">状态待确认</span>
-            <span v-else-if="currentPhase === 0 && ontologyProgress" class="badge processing">正在分析</span>
-            <span v-else class="badge pending">等待分析</span>
+            <span v-if="ontologyReady || currentPhase > 0" class="badge success">{{ $t('step1.analysisDone') }}</span>
+            <span v-else-if="taskError" class="badge failure">{{ $t('step1.analysisFailed') }}</span>
+            <span v-else-if="connectionWarning" class="badge paused">{{ $t('step1.statusUnconfirmed') }}</span>
+            <span v-else-if="currentPhase === 0 && ontologyProgress" class="badge processing">{{ $t('step1.analyzing') }}</span>
+            <span v-else class="badge pending">{{ $t('step1.awaitingAnalysis') }}</span>
           </div>
         </div>
         
         <div class="card-content">
           <p class="description">
-            从材料中提取人物、组织和关系，为后续推演准备结构。
+            {{ $t('step1.understandDesc') }}
           </p>
 
           <!-- Loading / Progress -->
           <div v-if="currentPhase === 0 && ontologyProgress && !taskError && !connectionWarning" class="progress-section" role="status">
             <div class="spinner-sm"></div>
-            <span>{{ ontologyProgress.message || '正在分析材料…' }}</span>
+            <span>{{ ontologyProgress.message || $t('step1.analyzingMaterials') }}</span>
           </div>
 
           <!-- Detail Overlay -->
           <div v-if="selectedOntologyItem" class="ontology-detail-overlay">
             <div class="detail-header">
                <div class="detail-title-group">
-                  <span class="detail-type-badge">{{ selectedOntologyItem.itemType === 'entity' ? '实体' : '关系' }}</span>
+                  <span class="detail-type-badge">{{ selectedOntologyItem.itemType === 'entity' ? $t('step1.entity') : $t('step1.relation') }}</span>
                   <span class="detail-name">{{ selectedOntologyItem.name }}</span>
                </div>
-               <button class="close-btn" aria-label="关闭类型详情" @click="selectedOntologyItem = null">×</button>
+               <button class="close-btn" :aria-label="$t('step1.closeTypeDetails')" @click="selectedOntologyItem = null">×</button>
             </div>
             <div class="detail-body">
                <div class="detail-desc">{{ selectedOntologyItem.description }}</div>
                
                <!-- Attributes -->
                <div class="detail-section" v-if="selectedOntologyItem.attributes?.length">
-                  <span class="section-label">属性</span>
+                  <span class="section-label">{{ $t('step1.attributes') }}</span>
                   <div class="attr-list">
                      <div v-for="attr in selectedOntologyItem.attributes" :key="attr.name" class="attr-item">
                         <span class="attr-name">{{ attr.name }}</span>
@@ -54,7 +54,7 @@
 
                <!-- Examples (Entity) -->
                <div class="detail-section" v-if="selectedOntologyItem.examples?.length">
-                  <span class="section-label">示例</span>
+                  <span class="section-label">{{ $t('step1.examples') }}</span>
                   <div class="example-list">
                      <span v-for="ex in selectedOntologyItem.examples" :key="ex" class="example-tag">{{ ex }}</span>
                   </div>
@@ -62,7 +62,7 @@
 
                <!-- Source/Target (Relation) -->
                <div class="detail-section" v-if="selectedOntologyItem.source_targets?.length">
-                  <span class="section-label">关联关系</span>
+                  <span class="section-label">{{ $t('step1.connections') }}</span>
                   <div class="conn-list">
                      <div v-for="(conn, idx) in selectedOntologyItem.source_targets" :key="idx" class="conn-item">
                         <span class="conn-node">{{ conn.source }}</span>
@@ -76,7 +76,7 @@
 
           <!-- Generated Entity Tags -->
           <div v-if="projectData?.ontology?.entity_types" class="tags-container" :class="{ 'dimmed': selectedOntologyItem }">
-            <span class="tag-label">已识别的实体类型</span>
+            <span class="tag-label">{{ $t('step1.entityTypesFound') }}</span>
             <div class="tags-list">
               <button type="button"
                 v-for="entity in projectData.ontology.entity_types" 
@@ -91,7 +91,7 @@
 
           <!-- Generated Relation Tags -->
           <div v-if="projectData?.ontology?.edge_types" class="tags-container" :class="{ 'dimmed': selectedOntologyItem }">
-            <span class="tag-label">已识别的关系类型</span>
+            <span class="tag-label">{{ $t('step1.relationTypesFound') }}</span>
             <div class="tags-list">
               <button type="button"
                 v-for="rel in projectData.ontology.edge_types" 
@@ -111,41 +111,41 @@
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">02</span>
-            <span class="step-title">构建知识图谱</span>
+            <span class="step-title">{{ $t('step1.buildGraphTitle') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="currentPhase > 1" class="badge success">构建完成</span>
-            <span v-else-if="currentPhase === 1 && taskError" class="badge failure">构建未完成</span>
-            <span v-else-if="currentPhase === 1 && connectionWarning" class="badge paused">状态待确认</span>
-            <span v-else-if="currentPhase === 1" class="badge processing">已完成 {{ buildProgress?.progress || 0 }}%</span>
-            <span v-else class="badge pending">等待开始</span>
+            <span v-if="currentPhase > 1" class="badge success">{{ $t('step1.buildComplete') }}</span>
+            <span v-else-if="currentPhase === 1 && taskError" class="badge failure">{{ $t('step1.buildFailed') }}</span>
+            <span v-else-if="currentPhase === 1 && connectionWarning" class="badge paused">{{ $t('step1.statusUnconfirmed') }}</span>
+            <span v-else-if="currentPhase === 1" class="badge processing">{{ $t('step1.percentDone', { progress: buildProgress?.progress || 0 }) }}</span>
+            <span v-else class="badge pending">{{ $t('step1.awaitingStart') }}</span>
           </div>
         </div>
 
         <div class="card-content">
           <p class="description">
-            把材料中的角色与关系整理成可查询的图谱，供推演和报告使用。
+            {{ $t('step1.buildGraphDesc') }}
           </p>
 
           <div v-if="currentPhase === 1 && buildProgress && !taskError && !connectionWarning" class="progress-section" role="status">
             <div class="spinner-sm"></div>
-            <span>{{ buildProgress.message || '正在构建图谱，请稍候…' }}</span>
+            <span>{{ buildProgress.message || $t('step1.buildingGraph') }}</span>
           </div>
-          <p v-if="currentPhase === 1 && connectionWarning" class="progress-paused">以下是最后一次读取的进度，连接恢复后会继续更新。</p>
+          <p v-if="currentPhase === 1 && connectionWarning" class="progress-paused">{{ $t('step1.progressPaused') }}</p>
           
           <!-- Stats Cards -->
           <div class="stats-grid">
             <div class="stat-card">
               <span class="stat-value">{{ graphStats.nodes }}</span>
-              <span class="stat-label">角色与实体</span>
+              <span class="stat-label">{{ $t('step1.charactersAndEntities') }}</span>
             </div>
             <div class="stat-card">
               <span class="stat-value">{{ graphStats.edges }}</span>
-              <span class="stat-label">关系连接</span>
+              <span class="stat-label">{{ $t('step1.relationLinks') }}</span>
             </div>
             <div class="stat-card">
               <span class="stat-value">{{ graphStats.types }}</span>
-              <span class="stat-label">实体类型</span>
+              <span class="stat-label">{{ $t('step1.entityTypes') }}</span>
             </div>
           </div>
         </div>
@@ -156,28 +156,28 @@
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">03</span>
-            <span class="step-title">进入环境搭建</span>
+            <span class="step-title">{{ $t('step1.enterEnvSetup') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="currentPhase >= 2 && connectionWarning" class="badge paused">等待恢复查看</span>
-            <span v-else-if="currentPhase >= 2 && busy" class="badge pending">正在读取结果</span>
-            <span v-else-if="currentPhase >= 2" class="badge accent">可以继续</span>
+            <span v-if="currentPhase >= 2 && connectionWarning" class="badge paused">{{ $t('step1.waitingRecovery') }}</span>
+            <span v-else-if="currentPhase >= 2 && busy" class="badge pending">{{ $t('step1.readingResult') }}</span>
+            <span v-else-if="currentPhase >= 2" class="badge accent">{{ $t('step1.canContinue') }}</span>
           </div>
         </div>
         
         <div class="card-content">
-          <p class="description">图谱就绪后，继续配置推演角色、平台与运行轮数。</p>
+          <p class="description">{{ $t('step1.nextStepDesc') }}</p>
           <button 
             class="action-btn" 
             :disabled="currentPhase < 2 || creatingSimulation || busy || !!taskError || !!connectionWarning"
             @click="handleEnterEnvSetup"
           >
             <span v-if="creatingSimulation" class="spinner-sm"></span>
-            {{ creatingSimulation ? '正在创建推演环境…' : busy && currentPhase >= 2 ? '正在读取保存结果…' : '继续设置推演 →' }}
+            {{ creatingSimulation ? $t('step1.creatingEnv') : busy && currentPhase >= 2 ? $t('step1.readingSaved') : $t('step1.continueSetup') }}
           </button>
-          <div v-if="creationError" class="creation-error" role="alert"><strong>暂时无法进入环境搭建</strong><p>{{ creationError }}</p><router-link to="/?tab=records">查看已保存的推演 →</router-link></div>
-          <p v-else-if="currentPhase < 2" class="next-step-hint">图谱构建完成后，这个按钮会开放。</p>
-          <p v-else-if="connectionWarning" class="next-step-hint">请先恢复查看已保存的图谱，读取成功后即可继续。</p>
+          <div v-if="creationError" class="creation-error" role="alert"><strong>{{ $t('step1.cannotEnterSetup') }}</strong><p>{{ creationError }}</p><router-link to="/?tab=records">{{ $t('step1.viewSavedRuns') }}</router-link></div>
+          <p v-else-if="currentPhase < 2" class="next-step-hint">{{ $t('step1.buttonOpensLater') }}</p>
+          <p v-else-if="connectionWarning" class="next-step-hint">{{ $t('step1.restoreViewFirst') }}</p>
         </div>
       </div>
     </div>
@@ -185,8 +185,8 @@
     <!-- Bottom Info / Logs -->
     <div class="system-logs">
       <div class="log-header">
-        <span class="log-title">运行记录</span>
-        <span class="log-id">{{ projectData?.project_id || '项目尚未建立' }}</span>
+        <span class="log-title">{{ $t('step1.runLog') }}</span>
+        <span class="log-id">{{ projectData?.project_id || $t('step1.noProject') }}</span>
       </div>
       <div class="log-content" ref="logContent">
         <div class="log-line" v-for="(log, idx) in systemLogs" :key="idx">
@@ -201,8 +201,11 @@
 <script setup>
 import { computed, ref, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { readable } from '../i18n'
 import { createSimulation } from '../api/simulation'
 
+const { t } = useI18n()
 const router = useRouter()
 
 const props = defineProps({
@@ -230,7 +233,7 @@ const handleEnterEnvSetup = async () => {
   if (creatingSimulation.value || props.busy || props.currentPhase < 2 || props.taskError || props.connectionWarning) return
   creationError.value = ''
   if (!props.projectData?.project_id || !props.projectData?.graph_id) {
-    creationError.value = '已完成的图谱信息暂时没有读全，请先点击页面上方的恢复查看，或返回工作台重新打开项目。'
+    creationError.value = t('step1.graphIncomplete')
     return
   }
   
@@ -251,10 +254,10 @@ const handleEnterEnvSetup = async () => {
         params: { simulationId: res.data.simulation_id }
       })
     } else {
-      creationError.value = typeof res.error === 'string' && /[\u3400-\u9fff]/.test(res.error) ? res.error : '环境创建没有返回成功结果。请先检查已保存的推演，再决定是否重试。'
+      creationError.value = t('step1.createNoResult')
     }
   } catch (err) {
-    creationError.value = err.response ? (/[\u3400-\u9fff]/.test(err.message || '') ? err.message : '创建环境未成功，请检查引擎状态后手动重试。') : '没有收到完整的创建结果，后台可能已经创建推演。请先查看已保存的推演，避免重复创建。'
+    creationError.value = err.response ? readable(err.message, t('step1.createFailed')) : t('step1.createIncomplete')
   } finally {
     creatingSimulation.value = false
   }

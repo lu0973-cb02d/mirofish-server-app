@@ -79,7 +79,7 @@ async function start() {
     await post('/api/simulation/start', startBody({ ...options, force: again }), { timeout: 120000 })
     rerun.value = false
     emit('started')
-    watchProject(props.pid, props.newServer && autoReport.value)
+    watchProject(props.pid)
   })
 }
 async function stop() {
@@ -88,7 +88,7 @@ async function stop() {
 }
 const retryGraph = () => act('graph', () => post(`/api/simulation/${props.sid}/graph/retry`, {}, { timeout: 120000 }))
 async function notifyMe() {
-  if (await watchProject(props.pid, props.newServer && autoReport.value)) toast('已开启后台提醒，系统省电时可能延迟')
+  if (await watchProject(props.pid)) toast('已开启后台提醒，系统省电时可能延迟')
   else toast('没有开启：请在设置里打开推演提醒，并允许通知', 'bad')
 }
 async function copyDetail() {

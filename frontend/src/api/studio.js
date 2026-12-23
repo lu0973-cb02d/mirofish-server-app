@@ -1,3 +1,5 @@
+import i18n, { localize } from '../i18n'
+
 const API_ROOT = '/studio-api'
 
 /** The local service owns credentials. Never persist keys in browser storage. */
@@ -27,21 +29,21 @@ async function request(path, { method = 'GET', body, signal, timeout = 30000 } =
     })
     let envelope
     try {
-      envelope = await response.json()
+      envelope = localize(await response.json())
     } catch {
-      throw new Error('工作台没有返回有效结果，请稍后重试。')
+      throw new Error(i18n.global.t('studio.apiInvalidResponse'))
     }
     if (!response.ok || envelope.success === false) {
       const detail = envelope.message || envelope.error?.message || envelope.error
-      const error = new Error(typeof detail === 'string' ? detail : `操作未完成（${response.status}），请重试。`)
+      const error = new Error(typeof detail === 'string' ? detail : i18n.global.t('studio.apiFailed', { status: response.status }))
       error.status = response.status
       throw error
     }
     return envelope.data
   } catch (error) {
-    if (timedOut) throw new Error('等待响应超时，请查看运行状态后重试。')
+    if (timedOut) throw new Error(i18n.global.t('studio.apiTimeout'))
     if (error.name === 'AbortError') throw error
-    if (error instanceof TypeError) throw new Error('暂时无法连接本地工作台，请确认工作台程序正在运行。')
+    if (error instanceof TypeError) throw new Error(i18n.global.t('studio.apiUnreachable'))
     throw error
   } finally {
     window.clearTimeout(timer)

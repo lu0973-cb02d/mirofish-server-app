@@ -3,6 +3,5 @@
   "appName": "MiroFish",
   "webDir": "dist",
   "android": { "allowMixedContent": false },
-  "server": { "androidScheme": "https" },
-  "plugins": { "StatusBar": { "overlaysWebView": true } }
+  "server": { "androidScheme": "https" }
 }

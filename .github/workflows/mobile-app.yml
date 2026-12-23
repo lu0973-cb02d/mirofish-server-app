@@ -1,0 +1,118 @@
+name: Mobile app
+
+# Builds the Android app and uses it on emulators, against a real server with a fake model: from login to report,
+# with the notice that arrives while the app is closed, sharing and saving, the keyboard, and no network.
+on:
+  push:
+    paths:
+      - mobile/**
+      - tests/app_check.py
+      - tests/app_stack.py
+      - .github/workflows/mobile-app.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  use:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 29, image: default}   # its WebView is too old, and the app has to say so
+          - {api: 31, image: google_apis}
+          - {api: 33, image: google_apis}
+          - {api: 36, image: google_apis}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install locked backend dependencies
+        run: uv sync --project backend --frozen
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;34.0.0
+
+      - name: Build and test the app
+        run: |
+          npm ci --prefix mobile
+          npm --prefix mobile run build
+          (cd mobile && npx cap sync android)
+          cd mobile/android
+          bash gradlew testDebugUnitTest assembleDebug
+
+      - name: Use the app on an emulator
+        timeout-minutes: 25
+        env:
+          WORK: ${{ runner.temp }}/app
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          sudo chown "$(whoami)" /dev/kvm
+          mkdir -p "$WORK/server" "$ANDROID_AVD_HOME"
+          system="system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64"
+          sdkmanager emulator "$system" > /dev/null
+          echo no | avdmanager create avd -p "$ANDROID_AVD_HOME/phone.avd" -n phone -k "$system"
+          cat >> "$ANDROID_AVD_HOME/phone.avd/config.ini" <<'EOF'
+          hw.keyboard=yes
+          hw.mainKeys=no
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=320
+          disk.dataPartition.size=2048M
+          EOF
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-boot-anim -no-window -no-audio -no-snapshot \
+            -gpu swiftshader_indirect -memory 3072 -cores 2 > "$WORK/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mirofish-test \
+            -addext "subjectAltName=IP:127.0.0.1" -keyout "$WORK/key.pem" -out "$WORK/crt.pem"
+          uv run --project backend --frozen python tests/app_stack.py "$WORK/server" "$WORK/crt.pem" "$WORK/key.pem" > "$WORK/server.log" 2>&1 &
+          server=$!
+          timeout 300 bash -c 'until [ "$(timeout 20 adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r")" = 1 ]; do sleep 2; done'
+          until grep -q ^ready "$WORK/server.log"; do kill -0 "$server" || { cat "$WORK/server.log"; exit 1; }; sleep 1; done
+          # Right after the start, a command on the device can hang for good.
+          device() { for attempt in 1 2 3; do if timeout 30 adb shell "$@"; then return; fi; done; return 1; }
+          device input keyevent 82
+          device wm dismiss-keyguard
+          device settings put system screen_off_timeout 1800000
+          device cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton || true
+          uv run --project backend --frozen python -u tests/app_check.py \
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk "$WORK/crt.pem" "$WORK/shots"
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-app-${{ matrix.api }}
+          path: |
+            ${{ runner.temp }}/app/shots
+            ${{ runner.temp }}/app/*.log
+          retention-days: 14
