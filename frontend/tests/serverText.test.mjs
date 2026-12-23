@@ -41,6 +41,8 @@ test('an unknown text of any length does not take long', () => {
   const start = performance.now()
   translate('没有见过的一句话，后面还有很多；'.repeat(400))
   translate('没有标点的一长段文字'.repeat(2000))
+  translate('错误：'.repeat(40))
+  translate(Array.from({ length: 30 }, (_, i) => `角色${i}：没见过的内容`).join('，'))
   assert.ok(performance.now() - start < 1000)
 })
 

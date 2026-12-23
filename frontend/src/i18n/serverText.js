@@ -78,13 +78,28 @@ export function createTranslator(table) {
     return result
   }
 
-  const strict = text => whole(text, 'strict')
-  const either = text => strict(text) ?? named(text)
-  const complete = text => !CJK.test(text) ? plain(text)
-    : one(text, strict) ?? pieces(text, strict) ?? whole(text, 'loose') ?? one(text, named) ?? pieces(text, either)
+  // 同一段文字会从各种分法里反复试到。记下结果，不然冒号一多就要试上几百万次，页面会卡住
+  const tried = []
+  const once = work => {
+    const results = new Map()
+    tried.push(results)
+    return text => {
+      if (!results.has(text)) results.set(text, work(text))
+      return results.get(text)
+    }
+  }
+  const strict = once(text => whole(text, 'strict'))
+  const either = once(text => strict(text) ?? named(text))
+  const complete = once(text => !CJK.test(text) ? plain(text)
+    : one(text, strict) ?? pieces(text, strict) ?? whole(text, 'loose') ?? one(text, named) ?? pieces(text, either))
   const translate = text => complete(text) ?? pieces(text, either, true) ?? text
 
-  return text => typeof text === 'string' && CJK.test(text) ? translate(text) : text
+  return text => {
+    if (typeof text !== 'string' || !CJK.test(text)) return text
+    const result = translate(text)
+    for (const results of tried) results.clear()
+    return result
+  }
 }
 
 const SHOWN = new Set(['error', 'message', 'notice', 'reason', 'current_stage_name', 'item_description'])
