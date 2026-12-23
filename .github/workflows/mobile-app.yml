@@ -28,10 +28,6 @@ jobs:
           - {api: 31, image: google_apis}
           - {api: 33, image: google_apis}
           - {api: 36, image: google_apis}
-          - {api: 33, image: google_apis, copy: b}
-          - {api: 33, image: google_apis, copy: c}
-          - {api: 36, image: google_apis, copy: b}
-          - {api: 36, image: google_apis, copy: c}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -115,7 +111,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-app-${{ matrix.api }}${{ matrix.copy }}
+          name: mobile-app-${{ matrix.api }}
           path: |
             ${{ runner.temp }}/app/shots
             ${{ runner.temp }}/app/*.log
