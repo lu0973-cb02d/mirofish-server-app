@@ -209,6 +209,7 @@ def backend_case(selected, monkeypatch):
         "models.task": {"TaskManager": lambda: types.SimpleNamespace(list_tasks=lambda: tasks)},
         "services.simulation_runner": {"SimulationRunner": runner, "RunnerStatus": types.SimpleNamespace()},
         "services.report_agent": {"ReportManager": types.SimpleNamespace(fail_interrupted=lambda: [])},
+        "services.graph_jobs": {"recover_after_restart": lambda: []},
         "services.preparation": {"recover_after_restart": lambda: []},
         "api": {name: Blueprint(name, prefix) for name in ("graph_bp", "simulation_bp", "report_bp")},
     }

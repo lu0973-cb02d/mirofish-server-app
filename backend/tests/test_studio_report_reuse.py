@@ -60,3 +60,17 @@ def test_a_report_is_in_progress_from_the_moment_the_answer_says_so(monkeypatch,
     parked.pop()()
     report = jobs.ReportManager.get_report(report_id)
     assert (report.status, report.error, failed) == (jobs.ReportStatus.FAILED, '没有密钥', ['没有密钥'])
+
+
+def test_a_written_report_stays_written_when_its_task_cannot_be_saved(monkeypatch, tmp_path):
+    def full(*_, **__):
+        raise OSError(28, 'No space left on device')
+
+    report = jobs.Report(report_id='r', simulation_id='s', graph_id='g', simulation_requirement='问题',
+                         status=jobs.ReportStatus.COMPLETED, created_at='2026-01-01T00:00:00')
+    monkeypatch.setattr(jobs.ReportManager, 'REPORTS_DIR', str(tmp_path))
+    monkeypatch.setattr(jobs, 'ReportAgent', lambda **_: SimpleNamespace(generate_report=lambda **_: report))
+    monkeypatch.setattr(jobs, 'TaskManager', lambda: SimpleNamespace(
+        update_task=lambda *_, **__: None, complete_task=full, fail_task=lambda *_: None))
+    jobs._write('t', 'r', 's', 'g', '问题', 'zh')
+    assert jobs.ReportManager.get_report('r').status == jobs.ReportStatus.COMPLETED

@@ -103,7 +103,7 @@ def _start_locked(simulation_id: str, graph_id: str, force: bool) -> Dict[str, A
 
 def _fail(report_id: str, reason: str) -> None:
     report = ReportManager.get_report(report_id)
-    if report is not None:
+    if report is not None and report.status != ReportStatus.COMPLETED:
         report.status, report.error = ReportStatus.FAILED, reason
         ReportManager.save_report(report)
 
