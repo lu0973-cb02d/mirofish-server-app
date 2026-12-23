@@ -103,8 +103,8 @@
                 @click="selectProfile(profile)"
               >
                 <div class="profile-header">
-                  <span class="profile-realname">{{ profile.username || '未命名角色' }}</span>
-                  <span class="profile-username">@{{ profile.name || `agent_${idx}` }}</span>
+                  <span class="profile-realname">{{ profile.name || profile.username || '未命名角色' }}</span>
+                  <span class="profile-username">@{{ profile.username || `agent_${idx}` }}</span>
                 </div>
                 <div class="profile-meta">
                   <span class="profile-profession">{{ profile.profession || $t('step2.unknownProfession') }}</span>
@@ -309,7 +309,7 @@
                     <div class="post-header">
                       <span class="post-role">{{ post.poster_type }}</span>
                       <span class="post-agent-info">
-                        <span class="post-id">角色 {{ post.poster_agent_id }}</span>
+                        <span class="post-id">{{ profiles[post.poster_agent_id]?.name || `角色 ${post.poster_agent_id}` }}</span>
                         <span class="post-username">@{{ getAgentUsername(post.poster_agent_id) }}</span>
                       </span>
                     </div>
@@ -430,7 +430,7 @@
               <span>{{ $t('step2.autoReport') }}</span>
               <input id="auto-report" type="checkbox" role="switch" v-model="autoReport">
             </label>
-            <p v-if="estimate" class="setting-estimate" role="status">{{ $t('step2.estimate', estimate) }}</p>
+            <p v-if="estimate" class="setting-estimate" role="status">{{ $t(estimate.high ? 'step2.estimate' : 'step2.estimateNone', estimate) }}</p>
           </div>
 
           <div class="action-group dual">
@@ -459,8 +459,8 @@
           <div class="modal-header">
           <div class="modal-header-info">
             <div class="modal-name-row">
-              <span class="modal-realname">{{ selectedProfile.username }}</span>
-              <span class="modal-username">@{{ selectedProfile.name }}</span>
+              <span class="modal-realname">{{ selectedProfile.name || selectedProfile.username }}</span>
+              <span class="modal-username">@{{ selectedProfile.username }}</span>
             </div>
             <span class="modal-profession">{{ selectedProfile.profession }}</span>
           </div>

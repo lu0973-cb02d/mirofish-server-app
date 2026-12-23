@@ -36,6 +36,7 @@ def caused_by(cause):
     (openai.APITimeoutError(request=REQUEST), "模型服务迟迟没有回应"),
     (ZepApiError(status_code=401), "Zep 密钥失效"),
     (ZepApiError(status_code=429), "Zep 限流或额度用完了"),
+    (ZepApiError(status_code=404), "换回建图谱时用的 Zep 连接"),
     (ZepApiError(status_code=418), "HTTP 418"),
     (httpx.ConnectError("refused"), "连不上 Zep"),
     (RuntimeError("别的问题"), "别的问题"),

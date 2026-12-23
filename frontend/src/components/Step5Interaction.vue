@@ -117,7 +117,7 @@
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                   <circle cx="12" cy="7" r="4"></circle>
                 </svg>
-                <span>{{ selectedAgent ? selectedAgent.username : '选择角色采访' }}</span>
+                <span>{{ nameOf(selectedAgent) || '选择角色采访' }}</span>
                 <svg class="dropdown-arrow" :class="{ open: showAgentDropdown }" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -134,9 +134,9 @@
                   @keydown.enter.prevent="selectAgent(agent, idx)"
                   @keydown.space.prevent="selectAgent(agent, idx)"
                 >
-                  <div class="agent-avatar">{{ (agent.username || 'A')[0] }}</div>
+                  <div class="agent-avatar">{{ (nameOf(agent) || 'A')[0] }}</div>
                   <div class="agent-info">
-                    <span class="agent-name">{{ agent.username }}</span>
+                    <span class="agent-name">{{ nameOf(agent) }}</span>
                     <span class="agent-role">{{ agent.profession || $t('step2.unknownProfession') }}</span>
                   </div>
                 </div>
@@ -156,6 +156,8 @@
             </button>
           </div>
         </div>
+
+        <div v-if="isClosed" class="interaction-notice closed-notice" role="status">{{ $t('step5.interviewClosed') }}</div>
 
         <!-- Chat Mode -->
         <div v-if="activeTab === 'chat'" class="chat-container">
@@ -230,11 +232,11 @@
           <!-- Agent Profile Card -->
           <div v-if="chatTarget === 'agent' && selectedAgent" class="agent-profile-card">
             <div class="profile-card-header">
-              <div class="profile-card-avatar">{{ (selectedAgent.username || 'A')[0] }}</div>
+              <div class="profile-card-avatar">{{ (nameOf(selectedAgent) || 'A')[0] }}</div>
               <div class="profile-card-info">
-                <div class="profile-card-name">{{ selectedAgent.username }}</div>
+                <div class="profile-card-name">{{ nameOf(selectedAgent) }}</div>
                 <div class="profile-card-meta">
-                  <span v-if="selectedAgent.name" class="profile-card-handle">@{{ selectedAgent.name }}</span>
+                  <span v-if="selectedAgent.username" class="profile-card-handle">@{{ selectedAgent.username }}</span>
                   <span class="profile-card-profession">{{ selectedAgent.profession || $t('step2.unknownProfession') }}</span>
                 </div>
               </div>
@@ -273,12 +275,12 @@
             >
               <div class="message-avatar">
                 <span v-if="msg.role === 'user'">U</span>
-                <span v-else>{{ msg.role === 'assistant' && chatTarget === 'report_agent' ? 'R' : (selectedAgent?.username?.[0] || 'A') }}</span>
+                <span v-else>{{ msg.role === 'assistant' && chatTarget === 'report_agent' ? 'R' : (nameOf(selectedAgent) || 'A')[0] }}</span>
               </div>
               <div class="message-content">
                 <div class="message-header">
                   <span class="sender-name">
-                    {{ msg.role === 'user' ? '你' : (chatTarget === 'report_agent' ? '报告助手' : (selectedAgent?.username || '角色')) }}
+                    {{ msg.role === 'user' ? '你' : (chatTarget === 'report_agent' ? '报告助手' : (nameOf(selectedAgent) || '角色')) }}
                   </span>
                   <span class="message-time">{{ formatTime(msg.time) }}</span>
                 </div>
@@ -287,7 +289,7 @@
             </div>
             <div v-if="sendingTo === currentThread" class="chat-message assistant">
               <div class="message-avatar">
-                <span>{{ chatTarget === 'report_agent' ? 'R' : (selectedAgent?.username?.[0] || 'A') }}</span>
+                <span>{{ chatTarget === 'report_agent' ? 'R' : (nameOf(selectedAgent) || 'A')[0] }}</span>
               </div>
               <div class="message-content">
                 <div class="typing-indicator">
@@ -307,7 +309,7 @@
               aria-label="向当前对话对象提问"
               :placeholder="$t('step5.chatInputPlaceholder')"
               @keydown.enter.exact.prevent="sendMessage"
-              :disabled="isSending || (!selectedAgent && chatTarget === 'agent')"
+              :disabled="isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
               rows="1"
               ref="chatInputRef"
             ></textarea>
@@ -315,7 +317,7 @@
               class="send-btn"
               aria-label="发送问题"
               @click="sendMessage"
-              :disabled="!chatInput.trim() || isSending || (!selectedAgent && chatTarget === 'agent')"
+              :disabled="!chatInput.trim() || isSending || isClosed || (!selectedAgent && chatTarget === 'agent')"
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="22" y1="2" x2="11" y2="13"></line>
@@ -347,9 +349,9 @@
                     :checked="selectedAgents.has(idx)"
                     @change="toggleAgentSelection(idx)"
                   >
-                  <div class="checkbox-avatar">{{ (agent.username || 'A')[0] }}</div>
+                  <div class="checkbox-avatar">{{ (nameOf(agent) || 'A')[0] }}</div>
                   <div class="checkbox-info">
-                    <span class="checkbox-name">{{ agent.username }}</span>
+                    <span class="checkbox-name">{{ nameOf(agent) }}</span>
                     <span class="checkbox-role">{{ agent.profession || $t('step2.unknownProfession') }}</span>
                   </div>
                   <div class="checkbox-indicator">
@@ -381,7 +383,7 @@
 
             <button 
               class="survey-submit-btn"
-              :disabled="selectedAgents.size === 0 || !surveyQuestion.trim() || isSurveying"
+              :disabled="selectedAgents.size === 0 || !surveyQuestion.trim() || isSurveying || isClosed"
               @click="submitSurvey"
             >
               <span v-if="isSurveying" class="loading-spinner"></span>
@@ -430,7 +432,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { addChatMessages, chatWithReport, clearChatThread, getAgentLog, getChats, getReport } from '../api/report'
-import { interviewAgents, getSimulationProfilesRealtime } from '../api/simulation'
+import { getEnvStatus, getSimulationProfilesRealtime, interviewAgents } from '../api/simulation'
 import { createSaver, interviewAnswer, lastSurvey, mergeThread, newMessage } from '../utils/chatThreads'
 import { renderReportMarkdown } from '../utils/reportMarkdown'
 
@@ -451,6 +453,8 @@ const selectedAgent = ref(null)
 const selectedAgentIndex = ref(null)
 const showFullProfile = ref(true)
 const showToolsDetail = ref(true)
+const envAlive = ref(null) // 还不知道时不拦着
+const isClosed = computed(() => envAlive.value === false && (activeTab.value === 'survey' || chatTarget.value === 'agent'))
 
 // Chat State
 const chatInput = ref('')
@@ -579,7 +583,7 @@ const selectAgent = (agent, idx) => {
   selectedAgentIndex.value = idx
   chatTarget.value = 'agent'
   showAgentDropdown.value = false
-  addLog(t('log.selectChatTarget', { name: agent.username }))
+  addLog(t('log.selectChatTarget', { name: nameOf(agent) }))
 }
 
 const formatTime = (timestamp) => {
@@ -615,6 +619,7 @@ const sendMessage = async () => {
   } catch (err) {
     addLog(t('log.sendFailed', { error: err.message }))
     addMessages(thread, newMessage('assistant', t('step5.errorOccurred', { error: err.message }), { error: true }))
+    if (thread !== 'report') checkEnv()
   } finally {
     sendingTo.value = null
     scrollToBottom()
@@ -635,7 +640,7 @@ const askReportAgent = async (text, earlier) => {
 const askAgent = async (text, earlier) => {
   const agent = selectedAgent.value
   const agentIndex = selectedAgentIndex.value
-  addLog(t('log.sendToAgent', { name: agent.username, message: text.substring(0, 50) }))
+  addLog(t('log.sendToAgent', { name: nameOf(agent), message: text.substring(0, 50) }))
   
   let prompt = text
   if (earlier.length) {
@@ -648,9 +653,12 @@ const askAgent = async (text, earlier) => {
   })
   const answer = interviewAnswer(data, agentIndex)
   if (!answer.text) throw new Error(answer.reason || t('step5.noResponse'))
-  addLog(t('log.agentReplied', { name: agent.username }))
+  addLog(t('log.agentReplied', { name: nameOf(agent) }))
   return answer.text
 }
+
+const checkEnv = () => getEnvStatus({ simulation_id: props.simulationId })
+  .then(({ data }) => { envAlive.value = !!data?.env_alive }, () => {})
 
 const scrollToBottom = () => {
   nextTick(() => {
@@ -681,7 +689,9 @@ const clearAgentSelection = () => {
   selectedAgents.value = new Set()
 }
 
-const professionOf = name => profiles.value.find(agent => agent.username === name)?.profession
+const nameOf = agent => agent?.name || agent?.username || ''
+// 旧的问卷记录里存的是带编号的用户名
+const professionOf = name => profiles.value.find(agent => agent.name === name || agent.username === name)?.profession
 
 const submitSurvey = async () => {
   const question = surveyQuestion.value.trim()
@@ -698,7 +708,7 @@ const submitSurvey = async () => {
     const replies = interviews.map(({ agent_id: idx }) => {
       const answer = interviewAnswer(data, idx)
       return newMessage('assistant', answer.text || (answer.reason ? `没有答上来：${answer.reason}` : t('step5.noResponse')),
-        { who: profiles.value[idx]?.username || `角色 ${idx}`, ...(answer.text ? {} : { error: true }) })
+        { who: nameOf(profiles.value[idx]) || `角色 ${idx}`, ...(answer.text ? {} : { error: true }) })
     })
     addMessages('survey', asked, ...replies)
     surveyResults.value = lastSurvey(threads.value.survey)
@@ -819,6 +829,7 @@ watch(() => props.reportId, (newId) => {
 watch(() => props.simulationId, (newId) => {
   if (newId) {
     loadProfiles()
+    checkEnv()
   }
 }, { immediate: true })
 </script>
@@ -837,6 +848,7 @@ watch(() => props.simulationId, (newId) => {
   overflow-wrap: anywhere;
 }
 .interaction-notice p { margin: 0 0 10px; }
+.closed-notice { margin: 12px 16px 0; padding: 10px 14px; }
 .chat-clear { align-self: flex-end; margin: 10px 20px 0; }
 .interaction-notice button { min-height: 40px; padding: 8px 14px; border: 1px solid #bdd1c7; border-radius: 8px; background: white; color: #20654f; font: inherit; cursor: pointer; }
 .interaction-notice button:disabled { opacity: .55; cursor: not-allowed; }

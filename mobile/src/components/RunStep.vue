@@ -115,10 +115,7 @@ async function copyDetail() {
       <pre>{{ run.error_detail }}</pre>
       <button class="btn sm ghost" @click.stop="copyDetail">复制</button>
     </details>
-    <template v-if="run.graph_missing_count > 0">
-      <p class="err">有 {{ run.graph_missing_count }} 条动作没写进图谱，报告可能缺少这部分</p>
-      <button class="btn sm ghost" :disabled="busy === 'graph'" @click.stop="retryGraph">补写</button>
-    </template>
+    <button v-if="run.graph_missing_count > 0" class="btn sm ghost" :disabled="busy === 'graph'" @click.stop="retryGraph">补写进图谱</button>
     <button v-if="state === 'done' && open" class="btn sm ghost" @click.stop="router.push(`/p/${pid}/feed/${sid}`)">回看动态</button>
     <button v-if="ready && !rerun && canRerun(state, newServer)" class="btn sm ghost" @click.stop="openRerun">重新推演</button>
   </template>

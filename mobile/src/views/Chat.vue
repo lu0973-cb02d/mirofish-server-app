@@ -100,7 +100,7 @@ async function clearThread() {
 watch(threads, v => writeCache(THREADS, v), { deep: true })
 if (target.value === 'survey' || (typeof target.value === 'number' && !threads.value[target.value])) target.value = 'report'
 
-const nameOf = (p, i) => p?.username || p?.name || `角色 ${i + 1}`
+const nameOf = (p, i) => p?.name || p?.username || `角色 ${i + 1}`
 const roleOf = p => p?.profession || p?.occupation || ''
 const msgs = computed(() => threads.value[target.value] || [])
 const current = computed(() => target.value === 'report'
@@ -113,7 +113,8 @@ const roles = computed(() => {
   return profiles.value.map((p, i) => ({ i, name: nameOf(p, i), role: roleOf(p) }))
     .filter(x => !k || x.name.toLowerCase().includes(k) || x.role.toLowerCase().includes(k))
 })
-const placeholder = computed(() => target.value === 'report' ? '问报告助手…' : target.value === 'survey' ? `发给已选的 ${picked.value.size} 个角色…` : `问 ${current.value.name}…`)
+const closed = computed(() => envAlive.value === false && target.value !== 'report')
+const placeholder = computed(() => closed.value ? '采访环境已关闭，只能看以前的对话' : target.value === 'report' ? '问报告助手…' : target.value === 'survey' ? `发给已选的 ${picked.value.size} 个角色…` : `问 ${current.value.name}…`)
 function choose(t) {
   target.value = t; sheet.value = false; q.value = ''; tick()
   writeCache('chat-target:' + rid, t)
@@ -173,7 +174,10 @@ async function answer(t, id) {
       }
     }
     tick()
-  } catch (e) { list().push(message('assistant', e.message, { error: true, local: true, pending: false, retry: id })) }
+  } catch (e) {
+    list().push(message('assistant', e.message, { error: true, local: true, pending: false, retry: id }))
+    if (t !== 'report') post('/api/simulation/env-status', { simulation_id: sid.value }).then(env => { envAlive.value = !!env.env_alive }, () => {})
+  }
   finally { sending.value = false; push(t); scroll() }
 }
 </script>
@@ -187,7 +191,7 @@ async function answer(t, id) {
       <span class="who-t"><b>{{ current.name }}</b><small>{{ current.sub }}</small></span>
       <span class="switch">切换对象<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"/></svg></span>
     </button>
-    <p v-if="envAlive === false" class="lbl note">采访环境已经关闭，现在只能和报告助手对话。角色采访需要推演结束后环境仍在运行。</p>
+    <p v-if="envAlive === false" class="lbl note">采访环境已经关闭，现在只能和报告助手对话，或查看以前的采访。重新推演后可以再采访角色。</p>
     <div v-else-if="envAlive" class="interview"><span class="lbl">{{ interview }}</span><button class="btn sm ghost" :disabled="closing || sending" @click="closeEnv">结束采访</button></div>
 
     <transition name="sheet">
@@ -197,10 +201,10 @@ async function answer(t, id) {
           <h3>和谁对话</h3>
           <div class="pick-list">
             <button class="row" :class="{ on: target === 'report' }" @click="choose('report')"><span class="av">报</span><span class="who-t"><b>报告助手</b><small>查阅推演记录和知识图谱来回答</small></span></button>
-            <button class="row" :class="{ on: target === 'survey' }" :disabled="!envAlive" @click="choose('survey')"><span class="av alt">问</span><span class="who-t"><b>发问卷</b><small>同一个问题发给多个角色</small></span></button>
+            <button class="row" :class="{ on: target === 'survey' }" :disabled="!envAlive && !threads.survey?.length" @click="choose('survey')"><span class="av alt">问</span><span class="who-t"><b>发问卷</b><small>同一个问题发给多个角色</small></span></button>
             <div class="lbl sec">角色 · {{ profiles.length }} 个{{ envAlive === false ? ' · 采访环境已关闭' : envAlive === null ? ' · 正在检查采访环境' : '' }}</div>
             <input v-if="profiles.length > 6" v-model="q" class="search" placeholder="搜索名字或职业" autocomplete="off">
-            <button v-for="r in roles" :key="r.i" class="row" :class="{ on: target === r.i }" :disabled="!envAlive" @click="choose(r.i)">
+            <button v-for="r in roles" :key="r.i" class="row" :class="{ on: target === r.i }" :disabled="!envAlive && !threads[r.i]?.length" @click="choose(r.i)">
               <span class="av">{{ initial(r.name) }}</span><span class="who-t"><b>{{ r.name }}</b><small v-if="r.role">{{ r.role }}</small></span>
             </button>
             <p v-if="!roles.length" class="muted">{{ profiles.length ? '没有找到匹配的角色' : '还没有读到角色名单' }}</p>
@@ -223,7 +227,7 @@ async function answer(t, id) {
         <small v-if="m.who" class="who">{{ m.who }}</small>
         <div v-if="m.role !== 'user' && !m.error" v-html="renderMarkdown(m.content)"></div><template v-else>{{ m.content }}</template>
         <small v-if="m.note">{{ m.note }}</small>
-        <button v-if="m.retry && !sending" class="btn sm ghost" @click="answer(target, m.retry)">重试</button>
+        <button v-if="m.retry && !sending && !closed" class="btn sm ghost" @click="answer(target, m.retry)">重试</button>
       </div>
       <div v-if="sending" key="typing" class="msg ai typing"><i></i><i></i><i></i></div>
     </transition-group>
@@ -231,8 +235,8 @@ async function answer(t, id) {
     <button v-if="msgs.length && !sending" class="btn sm ghost clear" @click="clearThread">清空对话</button>
 
     <form class="composer" @submit.prevent="send">
-      <input id="ask" v-model="input" :placeholder="placeholder" autocomplete="off" enterkeyhint="send">
-      <button :disabled="!input.trim() || sending || (target === 'survey' && !picked.size)" aria-label="发送"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      <input id="ask" v-model="input" :disabled="closed" :placeholder="placeholder" autocomplete="off" enterkeyhint="send">
+      <button :disabled="!input.trim() || sending || closed || (target === 'survey' && !picked.size)" aria-label="发送"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </form>
   </main>
 </template>

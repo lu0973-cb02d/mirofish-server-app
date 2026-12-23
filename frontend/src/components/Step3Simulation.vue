@@ -114,10 +114,7 @@
     </div>
     <div v-if="notices.length" class="run-hints" role="status">
       <p v-for="(line, idx) in notices" :key="idx">{{ line }}</p>
-    </div>
-    <div v-if="canRetryGraph(runStatus)" class="run-notice failure">
-      <span>{{ $t('step3.graphMissing', { count: runStatus.graph_missing_count }) }}</span>
-      <button class="notice-retry" :disabled="isRetryingGraph" @click="retryGraph">{{ $t('step3.retryGraph') }}</button>
+      <button v-if="canRetryGraph(runStatus)" class="notice-retry" :disabled="isRetryingGraph" @click="retryGraph">{{ $t('step3.retryGraph') }}</button>
     </div>
     <details v-if="runStatus.error_detail" class="run-detail">
       <summary>{{ $t('step3.detail') }}</summary>
@@ -768,14 +765,24 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   border-bottom: 1px solid #EAEAEA;
   z-index: 10;
-  height: 64px;
 }
 
 .status-group {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
+  white-space: nowrap;
+}
+
+.action-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 /* Platform Status Cards */

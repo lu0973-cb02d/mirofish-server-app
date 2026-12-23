@@ -171,7 +171,8 @@
     "maxRequestsPlaceholder": "No limit",
     "maxRequestsError": "Enter a positive integer, or leave it empty.",
     "autoReport": "Write the report automatically when finished",
-    "estimate": "About {low}–{high} model calls, not counting environment setup or report writing"
+    "estimate": "About {low}–{high} model calls, not counting environment setup or report writing",
+    "estimateNone": "No role is active during these rounds, so 0 model calls are expected"
   },
   "step3": {
     "startGenerateReport": "Generate Report",
@@ -221,8 +222,7 @@
     "retryStart": "Retry start",
     "rerun": "Run again",
     "hurryStop": "Don't wait for the graph",
-    "graphMissing": "{count} actions are not in the graph, so the report may miss them.",
-    "retryGraph": "Write them",
+    "retryGraph": "Write them to the graph",
     "detail": "Details",
     "copy": "Copy",
     "copied": "Copied",
@@ -308,7 +308,8 @@
     "errorOccurred": "Sorry, an error occurred: {error}",
     "noResponse": "No response",
     "requestFailed": "Request failed",
-    "selectAgentFirst": "Please select a simulated individual first"
+    "selectAgentFirst": "Please select a simulated individual first",
+    "interviewClosed": "The interview environment has closed. You can still ask the report assistant or read earlier interviews. Run the simulation again to interview roles."
   },
   "graph": {
     "panelTitle": "Graph Relationship Visualization",
@@ -402,7 +403,7 @@
     "requireAgentId": "Please provide agent_id",
     "requirePrompt": "Please provide a prompt (interview question)",
     "invalidInterviewPlatform": "Platform must be either 'twitter' or 'reddit'",
-    "envNotRunning": "Simulation environment not running or closed. Ensure simulation is complete and in command-wait mode.",
+    "envNotRunning": "Roles cannot be interviewed right now: the interview environment stays open only for a while after a run finishes. Run the simulation again to interview them.",
     "interviewTimeout": "Interview response timed out: {error}",
     "requireInterviews": "Please provide interviews (interview list)",
     "interviewListMissingAgentId": "Interview list item {index} missing agent_id",

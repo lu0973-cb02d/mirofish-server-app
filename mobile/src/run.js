@@ -37,6 +37,7 @@ export function endSuffix(run) {
 export function estimateText(e) {
   const low = Number(e?.low), high = Number(e?.high)
   if (e?.low == null || e?.high == null || !(low >= 0) || !(high >= low)) return ''
+  if (!high) return '这几轮都不在角色的活跃时段，预计 0 次模型调用'
   return low === high ? `预计约 ${low} 次模型调用` : `预计 ${low}–${high} 次模型调用`
 }
 

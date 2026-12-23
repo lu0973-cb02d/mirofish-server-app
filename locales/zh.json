@@ -171,7 +171,8 @@
     "maxRequestsPlaceholder": "不限",
     "maxRequestsError": "请输入正整数，或留空。",
     "autoReport": "跑完自动写报告",
-    "estimate": "预计 {low}–{high} 次模型调用，不含准备环境和写报告"
+    "estimate": "预计 {low}–{high} 次模型调用，不含准备环境和写报告",
+    "estimateNone": "这几轮都不在角色的活跃时段，预计 0 次模型调用"
   },
   "step3": {
     "startGenerateReport": "开始生成结果报告",
@@ -221,8 +222,7 @@
     "retryStart": "重试启动",
     "rerun": "重新推演",
     "hurryStop": "不等图谱了",
-    "graphMissing": "有 {count} 条动作没写进图谱，报告可能缺少这部分。",
-    "retryGraph": "补写",
+    "retryGraph": "补写进图谱",
     "detail": "详情",
     "copy": "复制",
     "copied": "已复制",
@@ -308,7 +308,8 @@
     "errorOccurred": "抱歉，发生了错误: {error}",
     "noResponse": "无响应",
     "requestFailed": "请求失败",
-    "selectAgentFirst": "请先选择一个模拟个体"
+    "selectAgentFirst": "请先选择一个模拟个体",
+    "interviewClosed": "采访环境已经关闭，现在只能和报告助手对话，或查看以前的采访。重新推演后可以再采访角色。"
   },
   "graph": {
     "panelTitle": "Graph Relationship Visualization",
@@ -402,7 +403,7 @@
     "requireAgentId": "请提供 agent_id",
     "requirePrompt": "请提供 prompt（采访问题）",
     "invalidInterviewPlatform": "platform 参数只能是 'twitter' 或 'reddit'",
-    "envNotRunning": "模拟环境未运行或已关闭。请确保模拟已完成并进入等待命令模式。",
+    "envNotRunning": "现在不能采访角色：采访环境只在推演跑完后保留一段时间。重新推演后可以再采访。",
     "interviewTimeout": "等待Interview响应超时: {error}",
     "requireInterviews": "请提供 interviews（采访列表）",
     "interviewListMissingAgentId": "采访列表第{index}项缺少 agent_id",

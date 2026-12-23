@@ -26,7 +26,10 @@ def explain_failure(error: BaseException) -> str:
             return failure_text.explain(cause)
         # The model client wraps its connection errors, so a bare one comes from Zep.
         if isinstance(cause, (ZepApiError, httpx.TransportError)):
-            reason = zep_failure(cause) or f"Zep 没能处理这次请求（HTTP {getattr(cause, 'status_code', None)}）"
+            status = getattr(cause, "status_code", None)
+            reason = zep_failure(cause) or f"Zep 没能处理这次请求（HTTP {status}）"
+            if status == 404:
+                return f"{reason}：可能换过 Zep 账号，或者图谱已经被删除。请换回建图谱时用的 Zep 连接再试，或重新新建推演。"
             return f"{reason}。请检查 Zep 的密钥、额度和网络，然后重试。"
         cause = cause.__cause__
     return failure_text.explain(error)
