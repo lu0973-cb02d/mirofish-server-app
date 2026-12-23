@@ -10,9 +10,9 @@ import { readCache, writeCache } from '../cache.js'
 
 const route = useRoute()
 const sid = route.params.simulationId
-const platform = ref('twitter')
 const CK = 'feed:' + sid
 const cached = readCache(CK)
+const platform = ref(platformsOf(cached?.run)[0])
 const run = ref(cached?.run || null)
 const actions = ref(cached?.actions || { twitter: [], reddit: [] })   // 每个平台最近的动作，新的在前
 const busy = ref(false)

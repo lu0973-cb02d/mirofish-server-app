@@ -49,6 +49,9 @@ async function syncHistory() {
 }
 // 上传排在第一次合并之后，免得合并时把刚传的消息当成在别处清掉了
 const synced = syncHistory()
+// 上传和清空排成一队，免得还在路上的上传把刚清掉的记录又写回服务器
+let queue = synced
+const push = key => { queue = queue.then(() => upload(key)) }
 
 onMounted(async () => {
   synced.then(scroll)
@@ -85,7 +88,7 @@ async function clearThread() {
   const key = target.value
   if (!(await confirmSheet({ title: '清空这组对话？', body: '手机和服务器上的记录都会删除，不能恢复。', ok: '清空', danger: true }))) return
   if (remote) {
-    try { await synced; await del(`/api/report/${rid}/chats/${threadName(key)}`) }
+    try { await queue; await del(`/api/report/${rid}/chats/${threadName(key)}`) }
     catch (e) {
       // 服务器不认识这一组（问卷）时只清本机
       if (e.status !== 404 && !(key === 'survey' && e.status === 400)) { toast(e.message, 'bad'); return }
@@ -154,7 +157,7 @@ async function answer(t, id) {
   const question = list().find(m => m.id === id)
   const text = question.content
   threads.value[t] = list().filter(m => !(m.local && m.retry === id))
-  synced.then(() => upload(t))
+  push(t)
   try {
     if (t === 'report') {
       const history = list().filter(m => !m.error && m.id !== id).slice(-10).map(m => ({ role: m.role, content: m.content }))
@@ -171,7 +174,7 @@ async function answer(t, id) {
     }
     tick()
   } catch (e) { list().push(message('assistant', e.message, { error: true, local: true, pending: false, retry: id })) }
-  finally { sending.value = false; synced.then(() => upload(t)); scroll() }
+  finally { sending.value = false; push(t); scroll() }
 }
 </script>
 

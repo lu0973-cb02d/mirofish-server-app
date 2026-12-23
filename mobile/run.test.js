@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm } from './src/run.js'
+import { platformsOf, noticeLines, endSuffix, estimateText, parseMaxRequests, startBody, startConfirm, canRerun } from './src/run.js'
 
 test('status text', () => {
   assert.deepEqual(platformsOf({ platform: 'reddit' }), ['reddit'])
@@ -34,4 +34,11 @@ test('confirm text', () => {
   for (const part of ['只跑社区论坛', '预计 3–4 次模型调用', '移到存档、不会删除', '标为过期（仍可查看）', '重新产生模型费用', '人设不用重做']) assert.match(rerun.body, new RegExp(part))
   assert.equal(rerun.title, '重新推演 8 轮？')
   assert.match(startConfirm({ rounds: 8, total: 24, rerun: true, newServer: false }).body, /会被删除/)
+})
+
+test('old server only re-runs a failed run', () => {
+  assert.equal(canRerun('done', false), false)
+  assert.equal(canRerun('fail', false), true)
+  assert.equal(canRerun('done', true), true)
+  assert.equal(canRerun('run', true), false)
 })

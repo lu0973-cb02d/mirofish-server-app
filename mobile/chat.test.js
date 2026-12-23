@@ -29,4 +29,6 @@ test('upload only unsent, without local fields', () => {
   assert.equal(m.content.length, 20000)
   assert.equal('pending' in m, false)
   assert.equal(outgoing(upgrade(old).report).length, 2)
+  // “没答上来”的标记要跟着上传，重进后仍按出错显示
+  assert.equal(outgoing([message('assistant', '没有答上来', { error: true })])[0].error, true)
 })

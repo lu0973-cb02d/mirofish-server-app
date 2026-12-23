@@ -137,7 +137,8 @@ async function prepare() {
       const c = await post('/api/simulation/create', { project_id: pid, graph_id: s.project.graph_id, enable_twitter: true, enable_reddit: true })
       id = c.simulation_id; s.sim = { simulation_id: id, status: 'created' }
     }
-    await post('/api/simulation/prepare', { simulation_id: id, use_llm_for_profiles: true, parallel_profile_count: 5, force_regenerate: steps.value[1] === 'fail' }, { timeout: 120000 })
+    // 重试不强制重做：没准备好的本来就会重新开始，服务器能接着用已经生成的部分
+    await post('/api/simulation/prepare', { simulation_id: id, use_llm_for_profiles: true, parallel_profile_count: 5 }, { timeout: 120000 })
     watchProject(pid)
   })
 }

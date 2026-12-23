@@ -38,4 +38,4 @@ export function merge(local, remote) {
 }
 
 export const outgoing = list => list.filter(m => m.pending).slice(-500)
-  .map(({ pending, local, error, failed, ...m }) => ({ ...m, content: String(m.content).slice(0, 20000) }))
+  .map(({ pending, local, ...m }) => ({ ...m, content: String(m.content).slice(0, 20000) }))

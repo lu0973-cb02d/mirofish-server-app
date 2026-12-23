@@ -9,6 +9,9 @@ export const PLATFORM_OPTIONS = [
 // 这次推演跑了哪些平台；旧服务端没有 platform 字段，按两个算
 export const platformsOf = run => PLATFORM_NAME[run?.platform] ? [run.platform] : ['twitter', 'reddit']
 
+// 旧服务端重跑会删记录，跑完的那次还会一直挂着旧报告、没法重写，所以只让失败的重来
+export const canRerun = (state, newServer) => state === 'fail' || (state === 'done' && newServer)
+
 export const noticeLines = text => String(text || '').split('\n').map(x => x.trim()).filter(Boolean)
 
 export function endSuffix(run) {

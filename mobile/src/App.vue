@@ -53,7 +53,7 @@ function answer(v) { const c = ui.confirm; ui.confirm = null; c?.resolve(v && c.
           <div class="grip"></div>
           <h3>{{ ui.confirm.title }}</h3>
           <p v-if="ui.confirm.body">{{ ui.confirm.body }}</p>
-          <input v-if="ui.confirm.input !== undefined" v-model="ui.confirm.input" class="input" :maxlength="ui.confirm.maxlength" @keydown.enter="answer(true)">
+          <input v-if="ui.confirm.input !== undefined" v-model="ui.confirm.input" class="input" :maxlength="ui.confirm.maxlength" @keydown.enter="$event.isComposing || answer(true)">
           <button class="btn" :class="{ danger: ui.confirm.danger }" @click="answer(true)">{{ ui.confirm.ok }}</button>
           <button class="btn ghost" @click="answer(false)">{{ ui.confirm.cancel }}</button>
         </div>
