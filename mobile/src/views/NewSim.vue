@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
-import { request, post, get, watchProject } from '../api.js'
+import { request, post, get, session, watchProject } from '../api.js'
 import { isNewServer } from '../compat.js'
 import { readSetupFile } from '../pocketSetup.js'
 import { readCache, writeCache, removeCache } from '../cache.js'
@@ -73,36 +73,38 @@ const here = () => router.currentRoute.value.path === '/new'
 async function submit() {
   error.value = ''
   phase.value = 'analyzing'
+  // 要交的内容先装好，后面等着的时候可能又改了
+  const title = name.value.trim() || question.value.trim().slice(0, 30)
+  const form = new FormData()
+  for (const f of files.value) form.append('files', f, f.name)
+  if (pasted.value.trim()) form.append('files', new File([pasted.value], '粘贴的材料.txt', { type: 'text/plain' }))
+  form.append('simulation_requirement', question.value.trim())
+  form.append('project_name', title)
+  keep(true)
+  let cut = false   // 上传后断了线，不知道服务器收到没有
   try {
-    await get('/studio-api/status')   // 连不上就停在这里，不算提交过
-    keep(true)
-    const form = new FormData()
-    for (const f of files.value) form.append('files', f, f.name)
-    if (pasted.value.trim()) form.append('files', new File([pasted.value], '粘贴的材料.txt', { type: 'text/plain' }))
-    form.append('simulation_requirement', question.value.trim())
-    form.append('project_name', name.value.trim() || question.value.trim().slice(0, 30))
+    try { await get('/studio-api/status', {}, { timeout: 15000 }) }
+    catch (e) { throw e.code === 'network' || e.status > 501 ? new Error('连不上服务器，还没有提交。请检查网络后再试。') : e }
     let res
     try {
       res = await request('/api/graph/ontology/generate', { method: 'POST', form, timeout: 330000 })
     } catch (e) {
       // 分析材料要一两分钟，手机切后台或网络晃一下连接就会断，但服务器多半还在处理
-      if (e.code === 'network' || e.code === 'aborted' || e.status === 502 || e.status === 504) {
-        throw new Error('连接中断了，服务器可能还在分析材料。请过一两分钟回首页查看：出现新项目就点进去继续，不用重新上传。')
-      }
-      keep(false)
-      throw e
+      cut = e.code === 'network' || e.status === 502 || e.status === 504
+      throw cut ? new Error('连接中断了，服务器可能还在分析材料。请过一两分钟回首页查看：出现新项目就点进去继续，不用重新上传。') : e
     }
     if (readCache('draft')?.sent) removeCache('draft')
     phase.value = 'building'
     try { await post('/api/graph/build', { project_id: res.project_id, auto_prepare: true }, { timeout: 120000 }) }
-    catch (e) { toast('材料已分析好，但开始构建时出错：' + e.message + '。请在详情页点"构建图谱"。', 'bad') }
+    catch (e) { toast(`“${title}”的材料已分析好，但开始构建时出错：${e.message.replace(/。$/, '')}。请打开这个项目，点“构建图谱”。`, 'bad') }
     watchProject(res.project_id)
     tick('heavy')
     if (!readCache('draft')) clear()   // 等的时候又改过，就是在写下一个，留着
     if (here()) router.replace('/p/' + res.project_id)
   } catch (e) {
     error.value = e.message
-    if (!here()) toast('新建推演没有成功，回到新建页看原因', 'bad')
+    if (!cut && readCache('draft')) keep(false)   // 退出登录时已经删掉的不再写回去
+    if (!here() && session.token) toast(cut ? '连接中断了，服务器可能还在分析材料，过一两分钟到首页看看' : '新建推演没有成功，回到新建页看原因', 'bad')
   } finally { phase.value = '' }
 }
 </script>

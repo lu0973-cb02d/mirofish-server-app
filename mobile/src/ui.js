@@ -44,7 +44,7 @@ let toastTimer
 export function toast(text, kind = 'ok') {
   ui.toast = { text, kind, id: Date.now() }
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { ui.toast = null }, 2600)
+  toastTimer = setTimeout(() => { ui.toast = null }, Math.max(2600, text.length * 130))   // 字多的多留一会儿
 }
 
 // 页面内确认：返回 Promise<boolean>；传了 input 时多一个输入框，确认后返回输入的文字
