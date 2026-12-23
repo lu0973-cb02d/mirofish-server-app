@@ -70,6 +70,22 @@ jobs:
           cd mobile/android
           bash gradlew testDebugUnitTest assembleDebug
 
+      # The signing key stays with the owner, who signs this package for a release.
+      - name: Build the release package, not signed yet
+        if: matrix.api == 36
+        working-directory: mobile/android
+        run: |
+          bash gradlew assembleRelease
+          sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Keep the release package
+        if: matrix.api == 36
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-app-unsigned
+          path: mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+
       - name: Use the app on an emulator
         timeout-minutes: 25
         env:
