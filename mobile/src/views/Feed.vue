@@ -74,7 +74,7 @@ async function stop() {
     <transition name="fade" mode="out-in">
       <div :key="platform" class="stack" style="margin-top:12px">
         <template v-for="[r, list] in groups" :key="r">
-          <div class="roundtag num">第 {{ r }} 轮 · {{ roundTime(r) }}</div>
+          <div class="roundtag num">第 {{ r }} 轮 · {{ roundTime(run, r) }}</div>
           <transition-group name="item" tag="div" class="stack">
             <div v-for="a in list" :key="a.timestamp + a.agent_id + a.action_type" class="card post">
               <div class="av" :class="{ alt: a.agent_id % 3 === 1 }">{{ initial(a.agent_name) }}</div>
