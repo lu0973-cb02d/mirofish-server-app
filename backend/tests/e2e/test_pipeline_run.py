@@ -4,6 +4,9 @@ import json
 
 import pytest
 
+from app.services.simulation_ipc import CommandStatus, IPCResponse, SimulationIPCClient
+from app.services.simulation_runner import SimulationRunner
+
 DONE_WITH_LIVE_ENV = lambda s: s["runner_status"] == "completed"  # noqa: E731
 
 
@@ -50,6 +53,25 @@ def test_interviews_travel_through_the_ipc_channel(pipeline, ready):
         "simulation_id": simulation_id,
         "interviews": [{"agent_id": 0, "prompt": "问题一"}, {"agent_id": 1, "prompt": "问题二"}]})
     assert batch["interviews_count"] == 2
+
+
+def test_the_reason_is_passed_on_when_nobody_answers(pipeline, ready, monkeypatch):
+    reasons = {"reddit_0": {"error": "模型服务限流。"}}
+
+    def refuse(_client, *_args, **_options):
+        return IPCResponse(command_id="c", status=CommandStatus.FAILED, error="模型服务限流。",
+                           result={"interviews_count": 0, "results": {}, "errors": reasons})
+
+    for owner in (SimulationRunner, SimulationIPCClient):
+        monkeypatch.setattr(owner, "check_env_alive", lambda *_args: True)
+    for name in ("send_interview", "send_batch_interview"):
+        monkeypatch.setattr(SimulationIPCClient, name, refuse)
+    for path, question in (("interview", {"agent_id": 0, "prompt": "问"}), ("interview/all", {"prompt": "问"}),
+                           ("interview/batch", {"interviews": [{"agent_id": 0, "prompt": "问"}]})):
+        reply = pipeline.client.post(f"/api/simulation/{path}",
+                                     json={"simulation_id": ready["simulation_id"], **question}).json
+        assert (reply["success"], reply["error"]) == (False, "模型服务限流。"), path
+    assert reply["data"]["result"]["errors"] == reasons
 
 
 def test_closing_the_environment_stops_interviews(pipeline, ready):

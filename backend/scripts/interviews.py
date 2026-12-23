@@ -151,6 +151,5 @@ class InterviewServer:
             for agent_id, answer in (await self.platforms[name](prompts)).items():
                 bucket = errors if answer.get("error") else results
                 bucket[f"{name}_{agent_id}"] = {**answer, "platform": name}
-        if not results:
-            return None, next((answer["error"] for answer in errors.values()), "没有成功的采访")
-        return {"interviews_count": len(results), "results": results, "errors": errors}, None
+        failure = None if results else next((answer["error"] for answer in errors.values()), "没有成功的采访")
+        return {"interviews_count": len(results), "results": results, "errors": errors}, failure

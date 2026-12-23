@@ -127,6 +127,7 @@ class SimulationRunState:
     total_rounds: int = 0
     simulated_hours: int = 0
     total_simulation_hours: float = 0  # 按实际要跑的轮数算
+    start_hour: int = 0  # 第 1 轮是几点。旧版本的推演都从 0 点开始
     
     # 各平台独立轮次和模拟时间（用于双平台并行显示）
     twitter_current_round: int = 0
@@ -205,6 +206,7 @@ class SimulationRunState:
             "total_rounds": self.total_rounds,
             "simulated_hours": self.simulated_hours,
             "total_simulation_hours": self.total_simulation_hours,
+            "start_hour": self.start_hour,
             "progress_percent": round(self.current_round / max(self.total_rounds, 1) * 100, 1),
             # 各平台独立轮次和时间
             "twitter_current_round": self.twitter_current_round,
@@ -427,6 +429,7 @@ class SimulationRunner:
             platform=platform,
             total_rounds=rounds,
             total_simulation_hours=int(hours) if hours == int(hours) else round(hours, 1),
+            start_hour=activity_schedule.clock(config, 0)[1],
             started_at=datetime.now().isoformat(),
             auto_report=auto_report,
             max_requests=max_requests,
@@ -1613,6 +1616,7 @@ class SimulationRunner:
                 "success": False,
                 "interviews_count": len(interviews),
                 "error": response.error,
+                "result": response.result,  # 每个角色没答上来的原因
                 "timestamp": response.timestamp
             }
     

@@ -2,6 +2,7 @@
 
 import threading
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from ..models.project import ProjectManager, ProjectStatus
@@ -11,7 +12,7 @@ from ..utils.failures import explain_failure
 from ..utils.locale import get_locale, set_locale, t
 from ..utils.logger import get_logger
 from ..utils.zep_lifecycle import graph_lifecycle_lock, register_graph_reader, unregister_graph_reader
-from .report_agent import ReportAgent, ReportManager, ReportStatus
+from .report_agent import Report, ReportAgent, ReportManager, ReportStatus
 from .simulation_manager import SimulationManager
 from .simulation_runner import ACTIVE_STATUSES, RunnerStatus, SimulationRunner
 from .zep_graph_memory_updater import ZepGraphMemoryManager
@@ -75,8 +76,16 @@ def _start_locked(simulation_id: str, graph_id: str, force: bool) -> Dict[str, A
     if latest is not None and latest.status == ReportStatus.COMPLETED and not force:
         return {"simulation_id": simulation_id, "report_id": latest.report_id, "status": "completed",
                 "message": t("api.reportAlreadyExists"), "already_generated": True}
-    unfinished = latest is not None and latest.status == ReportStatus.FAILED and latest.graph_id == graph_id
-    report_id = latest.report_id if unfinished else f"report_{uuid.uuid4().hex[:12]}"
+    if latest is not None and latest.status == ReportStatus.FAILED and latest.graph_id == graph_id:
+        report = latest  # carry on
+    else:
+        report = Report(report_id=f"report_{uuid.uuid4().hex[:12]}", simulation_id=simulation_id, graph_id=graph_id,
+                        simulation_requirement=project.simulation_requirement, status=ReportStatus.PENDING,
+                        created_at=datetime.now().isoformat())
+    report_id = report.report_id
+    # The answer says the report is being written, so nobody may find the old failure any more.
+    report.status, report.error = ReportStatus.PENDING, None
+    ReportManager.save_report(report)
 
     task_id = TaskManager().create_task(task_type="report_generate", metadata={
         "simulation_id": simulation_id, "graph_id": graph_id, "report_id": report_id})
@@ -84,11 +93,19 @@ def _start_locked(simulation_id: str, graph_id: str, force: bool) -> Dict[str, A
     try:
         threading.Thread(target=_write, daemon=True, name=f"report-{report_id}", args=(
             task_id, report_id, simulation_id, graph_id, project.simulation_requirement, get_locale())).start()
-    except Exception:
+    except Exception as error:
         unregister_graph_reader(graph_id, report_id)
+        _fail(report_id, explain_failure(error))
         raise
     return {"simulation_id": simulation_id, "report_id": report_id, "task_id": task_id, "status": "generating",
             "message": t("api.reportGenerateStarted"), "already_generated": False}
+
+
+def _fail(report_id: str, reason: str) -> None:
+    report = ReportManager.get_report(report_id)
+    if report is not None:
+        report.status, report.error = ReportStatus.FAILED, reason
+        ReportManager.save_report(report)
 
 
 def _write(task_id: str, report_id: str, simulation_id: str, graph_id: str, requirement: str, locale: str) -> None:
@@ -110,5 +127,6 @@ def _write(task_id: str, report_id: str, simulation_id: str, graph_id: str, requ
     except Exception as error:
         logger.exception("报告生成失败: %s", report_id)
         tasks.fail_task(task_id, explain_failure(error))
+        _fail(report_id, explain_failure(error))
     finally:
         unregister_graph_reader(graph_id, report_id)

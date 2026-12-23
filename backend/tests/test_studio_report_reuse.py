@@ -29,3 +29,34 @@ def test_repeated_report_submission_reuses_active_task(monkeypatch, force, statu
     assert response.json['data']['report_id'] == 'fixture-report'
     assert response.json['data']['task_id'] == 'fixture-task'
     assert response.json['data']['reused'] is True
+
+
+@pytest.mark.parametrize('earlier', [None, jobs.ReportStatus.FAILED, jobs.ReportStatus.COMPLETED])
+def test_a_report_is_in_progress_from_the_moment_the_answer_says_so(monkeypatch, tmp_path, earlier):
+    simulation = SimpleNamespace(project_id='p', graph_id='g')
+    project = SimpleNamespace(graph_id='g', status=jobs.ProjectStatus.GRAPH_COMPLETED, simulation_requirement='问题')
+    parked, failed = [], []
+    monkeypatch.setattr(jobs.ReportManager, 'REPORTS_DIR', str(tmp_path))
+    monkeypatch.setattr(jobs, 'SimulationManager', lambda: SimpleNamespace(get_simulation=lambda _: simulation))
+    monkeypatch.setattr(jobs.ProjectManager, 'get_project', lambda _: project)
+    monkeypatch.setattr(jobs.SimulationRunner, 'get_run_state', lambda _: SimpleNamespace(runner_status=jobs.RunnerStatus.COMPLETED))
+    monkeypatch.setattr(jobs.ZepGraphMemoryManager, 'get_updater', lambda _: None)
+    monkeypatch.setattr(jobs, 'TaskManager', lambda: SimpleNamespace(
+        list_tasks=lambda **_: [], create_task=lambda **_: 't', update_task=lambda *_, **__: None,
+        fail_task=lambda _id, reason: failed.append(reason)))
+    monkeypatch.setattr(jobs.threading, 'Thread', lambda target, args, **_: SimpleNamespace(
+        start=lambda: parked.append(lambda: target(*args))))
+    if earlier:
+        jobs.ReportManager.save_report(jobs.Report(
+            report_id='old', simulation_id='s', graph_id='g', simulation_requirement='问题', status=earlier,
+            error='上次的原因', created_at='2026-01-01T00:00:00'))
+
+    report_id = jobs.start_report('s', force=True)['report_id']
+    report = jobs.ReportManager.get_report(report_id)
+    assert (report.status, report.error) == (jobs.ReportStatus.PENDING, None)
+    assert (report_id == 'old') == (earlier == jobs.ReportStatus.FAILED)
+
+    monkeypatch.setattr(jobs, 'ReportAgent', lambda **_: (_ for _ in ()).throw(ValueError('没有密钥')))
+    parked.pop()()
+    report = jobs.ReportManager.get_report(report_id)
+    assert (report.status, report.error, failed) == (jobs.ReportStatus.FAILED, '没有密钥', ['没有密钥'])

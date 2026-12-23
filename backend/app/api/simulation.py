@@ -1445,6 +1445,13 @@ def get_simulation_comments(simulation_id: str):
 
 # ============== Interview 采访接口 ==============
 
+def _interview_reply(result: dict):
+    reply = {"success": result["success"], "data": result}
+    if not result["success"]:
+        reply["error"] = result["error"]  # where every other endpoint has it
+    return jsonify(reply)
+
+
 @simulation_bp.route('/interview', methods=['POST'])
 def interview_agent():
     """
@@ -1548,10 +1555,7 @@ def interview_agent():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,
@@ -1676,10 +1680,7 @@ def interview_agents_batch():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,
@@ -1769,10 +1770,7 @@ def interview_all_agents():
             timeout=timeout
         )
 
-        return jsonify({
-            "success": result.get("success", False),
-            "data": result
-        })
+        return _interview_reply(result)
     except ValueError as e:
         return jsonify({
             "success": False,

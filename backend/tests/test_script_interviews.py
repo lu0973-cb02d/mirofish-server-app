@@ -67,6 +67,7 @@ def test_single_and_batch_interviews(tmp_path):
         assert batch.result["interviews_count"] == 2
         all_failed = await ask("batch_interview", interviews=[{"agent_id": 2, "prompt": "丙"}])
         assert all_failed.status.value == "failed" and all_failed.error.endswith("没答上")
+        assert set(all_failed.result["errors"]) == {"twitter_2", "reddit_2"} and not all_failed.result["results"]
 
     served(tmp_path, BOTH, scenario)
     assert status(tmp_path)["status"] == "stopped" and not status(tmp_path)["reddit_available"]
