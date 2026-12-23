@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -228,10 +229,26 @@ def notice() -> str:
 
 
 def scheduled() -> str:
-    """系统给 App 排的后台任务，和它们还在等什么。"""
-    return shell(f"date; dumpsys jobscheduler {APP} | grep -vE '^ *$' | head -150; am get-standby-bucket {APP}; "
-                 "dumpsys connectivity | grep -E 'NetworkAgentInfo|VALIDATED' | cut -c1-400 | head -8; dumpsys deviceidle | grep -E 'mState|mLight|mCharging|mScreenOn'; "
-                 "dumpsys battery | head -12; logcat -d | grep -E 'WM-|JobScheduler|am_kill|am_proc|mirofish' | tail -60", fails=True)
+    """App 自己登记的后台任务、系统替它排的任务还在等什么，以及系统正忙着跑哪些。"""
+    report = [shell(f"date; am get-standby-bucket {APP}", fails=True)]
+    folder = SHOTS / "workdb"
+    folder.mkdir(exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        data = subprocess.run(["adb", "exec-out", "cat", f"/data/data/{APP}/no_backup/androidx.work.workdb{suffix}"], capture_output=True, timeout=60).stdout
+        (folder / f"work.db{suffix}").write_bytes(data)
+    with sqlite3.connect(folder / "work.db") as store:
+        for table in ("SELECT id, state, initial_delay, last_enqueue_time, schedule_requested_at, run_attempt_count FROM WorkSpec", "SELECT * FROM SystemIdInfo"):
+            report += [table, *map(str, store.execute(table))]
+    uid = int(re.search(r"(?:userId|appId)=(\d+)", shell(f"dumpsys package {APP}"))[1]) - 10000
+    lines = shell("dumpsys jobscheduler").splitlines()
+    for number, line in enumerate(lines):
+        if "JOB " in line and f"u0a{uid}/" in line:
+            report += lines[number:number + 45]
+        elif re.match(r"\s*(Pending queue|Active jobs|Concurrency)", line):
+            report += lines[number:number + 60]
+        elif re.search(rf"(START|STOP).*u0a{uid} ", line):
+            report.append(line)
+    return "\n".join(line[:260] for line in report)
 
 
 def open_app() -> None:
