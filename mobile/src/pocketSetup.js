@@ -5,8 +5,13 @@ const WORDS = { characters: '角色设定', stance: '立场', relation: '关系'
 const items = value => Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []
 const words = value => typeof value === 'string' ? value.trim() : ''
 
-// Pocket 把资料和问题写在同一格，最后一个问句多半就是想研究的问题
-const lastQuestion = text => ((text.match(/[^。！？!?\n]*[？?]/g) || []).pop() || '').split(/\.\s+/).pop().trim()
+// Pocket 把资料和问题写在同一格，最后一个问句多半就是想研究的问题。网址里的问号不算，
+// 看不准从哪里开始的英文（“U.S. …”这样的缩写）宁可留空，让用户自己写
+function lastQuestion(text) {
+  const asked = text.replace(/[a-z]+:\/\/[!-~]+/gi, ' ').match(/[^。！？!?\n]*(?:？|\?(?![!-~]))/g)
+  const sentence = (asked || []).pop()?.split(/\.\s+/).pop().trim() || ''
+  return /^[a-z]/.test(sentence) || sentence.length < 4 ? '' : sentence
+}
 
 function character(actor, say) {
   const kind = words(actor.kind), profile = actor.profile || {}

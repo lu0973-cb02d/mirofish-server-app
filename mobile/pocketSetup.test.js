@@ -44,7 +44,10 @@ test('a setup from an older Pocket has no material, and headings can be English'
 test('an English question is found, and none is made up', () => {
   const ask = material => readPocketSetup(JSON.stringify({ ...setup, material })).question
   assert.equal(ask('The bus costs 1.5 a ride. What will residents say?'), 'What will residents say?')
-  assert.equal(ask('只有资料，没有问题。'), '')
+  for (const nothing of ['只有资料，没有问题。', '资料见 https://a.example/list?id=3&page=2 。', '来源：a.example/list?id=3',
+    'Will it work in the U.S. market next year?', '是吗？']) assert.equal(ask(nothing), '', nothing)
+  assert.equal(ask('会涨价吗？参考 https://a.example/list?id=3'), '会涨价吗？')
+  assert.equal(ask('居民会怎么看?\n资料：https://a.example'), '居民会怎么看?')
 })
 
 test('other files are refused', async () => {

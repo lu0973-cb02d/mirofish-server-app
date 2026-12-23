@@ -153,5 +153,10 @@ jobs:
             $asset = @($release.assets | Where-Object name -eq $name)
             if ($asset.Count -ne 1 -or $asset[0].digest -ne "sha256:$hash") { throw "Remote checksum mismatch: $name" }
           }
+          foreach ($name in @("MiroFish-$version.apk", "MiroFish-$version.apk.sha256")) {
+            if ($release.assets.name -notcontains $name) {
+              throw "The Windows packages are uploaded, but the release stays a draft: $name is missing. Upload it to the draft, then run this again."
+            }
+          }
           gh release edit "$env:RELEASE_TAG" --draft=false --notes-file RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

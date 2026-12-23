@@ -11,7 +11,7 @@ This is not an official MiroFish release.
 - Upload material, build the graph, prepare the characters, simulate, read the report and talk to the characters.
 - The preparation starts when the graph is built, and the report when the simulation is done. You are asked once, before the simulation starts.
 - See roughly how many model calls a run will take. Run one platform only, fewer rounds, or set a limit on calls.
-- Try an idea on a small scale in [MiroFish Pocket](https://github.com/lu0973-cb02d/mirofish-pocket), export its setup, and choose the file on the page for a new simulation to run the full version.
+- Try an idea on a small scale in [MiroFish Pocket](https://github.com/lu0973-cb02d/mirofish-pocket), export its setup, and choose the file on the page for a new simulation. The name, the material and the question are filled in. The characters and events of Pocket are added to the material as text, for the full version to work out its own characters from; choose the rounds and platforms again.
 - Run again with other settings. The last run is archived, its report is marked outdated and the characters are reused.
 - After an interruption, a retry continues the graph, the preparation and the report from what is already done. A simulation cannot continue from the round it stopped in, but its records can still be used for a report.
 
