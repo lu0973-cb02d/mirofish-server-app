@@ -138,9 +138,9 @@ async function startEngine() {
 .notice{display:flex;gap:10px;align-items:center;font-size:14px;margin-bottom:12px;background:var(--run-soft);border-color:transparent;color:var(--ink)}
 .notice span{flex:1}
 .live{display:flex;gap:14px;align-items:center;background:var(--hero);color:var(--hero-ink);border:0;box-shadow:var(--shadow)}
-.live .lbl{color:color-mix(in srgb,var(--hero-ink) 70%,transparent)}
+.live .lbl{color:var(--hero-ink);color:color-mix(in srgb,var(--hero-ink) 70%,transparent)}
 .live h3{margin:2px 0 4px;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.live small{color:color-mix(in srgb,var(--hero-ink) 75%,transparent)}
+.live small{color:var(--hero-ink);color:color-mix(in srgb,var(--hero-ink) 75%,transparent)}
 .spinner-box{width:74px;height:74px;display:grid;place-items:center;flex:0 0 auto}
 .spinner-box .spin{width:34px;height:34px;border-width:4px;color:var(--accent)}
 .rec{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}

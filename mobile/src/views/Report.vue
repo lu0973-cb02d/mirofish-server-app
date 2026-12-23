@@ -104,7 +104,7 @@ const logLine = x => `${LOG_TEXT[x.action]}${x.details?.section_title || x.secti
 .gen p{margin:0;font-size:13px}
 .gen .btn{align-self:flex-start}
 .log{margin:0;padding-left:1.2em;font-size:12px;color:var(--mute);max-height:220px;overflow:auto}
-.toc{position:sticky;top:-10px;z-index:5;display:flex;gap:6px;overflow-x:auto;padding:8px 0;margin:0 -18px 8px;padding-inline:18px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);scrollbar-width:none}
+.toc{position:sticky;top:-10px;z-index:5;display:flex;gap:6px;overflow-x:auto;padding:8px 0;margin:0 -18px 8px;padding-inline:18px;background:var(--bg);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);scrollbar-width:none}
 .toc button{flex:0 0 auto;font-size:13px;padding:6px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line);cursor:pointer;transition:all var(--t-mid) var(--ease)}
 .toc button.on{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:600}
 .summary{color:var(--mute);font-size:14px;margin:0 0 12px}

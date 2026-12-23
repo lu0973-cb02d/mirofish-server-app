@@ -146,8 +146,9 @@ async function send() {
   const t = target.value
   if (!threads.value[t]) threads.value[t] = []
   input.value = ''
-  threads.value[t].push(message('user', text))
-  await answer(t, threads.value[t].at(-1).id)
+  const question = message('user', text)
+  threads.value[t].push(question)
+  await answer(t, question.id)
 }
 // 问题先记下来再请求回答；失败了问题还在，可以重试
 async function answer(t, id) {
